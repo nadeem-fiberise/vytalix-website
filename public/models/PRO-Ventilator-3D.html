@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRO Ventilator · Interactive 3D view</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  body { font-family: Avenir, "Avenir Next", system-ui, -apple-system, "Segoe UI", sans-serif; background: transparent; color: #0B2545; }
+  #viewer { position: relative; background: transparent; width: 100%; height: 100%; min-height: 420px; overflow: hidden; touch-action: none; }
+  #viewer canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+  #viewer canvas:active { cursor: grabbing; }
+  .vt-title { display: none; }
+  .vt-title b { display: block; font-family: Avenir, "Avenir Next", system-ui, sans-serif; font-size: 20px; letter-spacing: -0.01em; }
+  .vt-title span { font-size: 13px; color: #52677D; }
+  .vt-bar { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; padding: 6px; background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); border: 1px solid #eadde2; border-radius: 18px; box-shadow: 0 8px 24px -12px rgba(128,52,78,.28); z-index: 4; }
+  .vt-bar button { font: inherit; font-size: 13px; font-weight: 600; color: #0B2545; background: transparent; border: 0; border-radius: 12px; padding: 0 14px; height: 36px; min-width: 72px; cursor: pointer; white-space: nowrap; }
+  .vt-bar button:hover { background: #E3ECF2; }
+  .vt-bar button[aria-pressed="true"] { background: #0B2545; color: #fff; }
+  .vt-hint { position: absolute; left: 16px; top: 16px; padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,0.92); border: 1px solid #eadde2; color: #80344e; font-size: 12px; font-weight: 600; letter-spacing: .04em; white-space: nowrap; pointer-events: none; box-shadow: 0 8px 24px -12px rgba(128,52,78,.35); z-index: 4; }
+  .vt-spot { position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 0; padding: 0; background: #80344e; color: #fff; font-weight: 600; font-size: 12px; line-height: 18px; cursor: pointer; box-shadow: 0 0 0 3px rgba(128,52,78,.18); transition: opacity .25s, box-shadow .2s; }
+  .vt-spot:hover, .vt-spot:focus-visible { box-shadow: 0 0 0 5px rgba(128,52,78,.28); outline: none; }
+  .vt-spot.hidden { opacity: 0; pointer-events: none; }
+  .vt-tip { position: absolute; left: 0; top: 0; z-index: 5; width: max-content; max-width: 260px; padding: 14px 16px 14px 16px; background: #FFFFFF; color: #0B2545; border: 1px solid #D3DEE7; border-radius: 14px; box-shadow: 0 18px 40px -18px rgba(11,37,69,.45), 0 2px 6px rgba(11,37,69,.06); pointer-events: none; opacity: 0; transform: translateY(4px) scale(.97); transform-origin: left center; transition: opacity .18s ease, transform .18s ease; }
+  .vt-tip.show { opacity: 1; transform: none; }
+  .vt-tip::before { content: ""; position: absolute; top: var(--ay, 50%); left: -7px; width: 12px; height: 12px; margin-top: -6px; background: #FFFFFF; border-left: 1px solid #D3DEE7; border-bottom: 1px solid #D3DEE7; transform: rotate(45deg); }
+  .vt-tip.flip { transform-origin: right center; }
+  .vt-tip.flip::before { left: auto; right: -7px; border: 0; border-right: 1px solid #D3DEE7; border-top: 1px solid #D3DEE7; }
+  .vt-tip .eb { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #80344e; margin-bottom: 6px; }
+  .vt-tip .eb::before { content: ""; width: 14px; height: 2px; background: #80344e; }
+  .vt-tip .tt { font-family: Avenir, "Avenir Next", system-ui, sans-serif; font-size: 16px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
+  .vt-tip .td { margin-top: 6px; font-size: 13px; line-height: 1.45; color: #52677D; }
+  .vt-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #52677D; }
+  @media (max-width: 560px) { .vt-hint { font-size: 11px; top: 12px; left: 12px; } .vt-bar { left: 12px; } .vt-bar button { min-width: 64px; padding: 0 10px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="viewer" aria-label="Interactive 3D model of the PRO ventilator">
+  <div class="vt-loading" id="vt-loading">Loading 3D view…</div>
+  <div class="vt-title"><b>PRO Ventilator</b><span>Adult · Pediatric · Neonatal</span></div>
+  <div class="vt-hint" id="vt-hint">Drag to rotate</div>
+  <div class="vt-tip" id="vt-tip" role="status"></div>
+  <div class="vt-bar" role="toolbar" aria-label="View controls">
+    <button data-view="front" aria-pressed="true">Front</button>
+    <button data-view="angle">3/4</button>
+    <button data-view="side">Side</button>
+    <button data-view="back">Back</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ---------- live ventilator display (simulated PC-SIMV) ----------
+// Single-compartment lung model: pressure-controlled breaths, flow = (Paw - Palv)/R, dV = flow·dt, Palv = PEEP + V/C.
+function createMonitor(W = 1600, H = 966) {
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const S = W / 882;                       // layout units: front-photo screen at 2x (882 x 532)
+  const X = (x) => (x - 30) * S, Y = (y) => (y - 32) * S;
+  const F = (px, w = 500) => `${w} ${Math.round(px * S)}px Inter, "Helvetica Neue", Arial, sans-serif`;
+
+  // settings (as shown on the screen)
+  const set = { fio2: 21, ti: 1.2, rr: 20, trig: 5.0, peep: 2, ps: 3, rise: 10, pinsp: 17 };
+  const R = 30 / 1000;   // cmH2O per mL/s  (30 cmH2O/L/s)
+  const C = 8;           // mL per cmH2O
+  const period = 60 / set.rr;
+  let t = 0, bt = 0, V = 0, Paw = set.peep, flow = 0, breath = 0;
+  let pip = 0, vte = 0, peakV = 0, curPip = 0;
+  const shown = { rr: 20, peep: 2, pip: 19, vte: 134, fio2: 21, spo2: 98, pr: 85 };
+  let tgtP = set.pinsp, jitter = 1;
+
+  function step(dt) {
+    t += dt; bt += dt;
+    if (bt >= period) {             // breath boundary: publish measured values
+      bt -= period; breath++;
+      shown.pip = Math.round(curPip); shown.vte = Math.round(peakV);
+      shown.peep = set.peep; shown.rr = set.rr;
+      if (breath % 4 === 0) { shown.spo2 = 97 + Math.round(Math.random() * 2); shown.pr = 83 + Math.round(Math.random() * 5); }
+      curPip = 0; peakV = 0;
+      jitter = 0.97 + Math.random() * 0.06;
+      tgtP = set.pinsp;
+    }
+    const insp = bt < set.ti;
+    const rise = 0.08 + set.rise / 1000;
+    const target = insp ? set.peep + tgtP * Math.min(1, bt / rise) : set.peep;
+    Paw += (target - Paw) * Math.min(1, dt / (insp ? 0.02 : 0.05));
+    const Palv = set.peep + V / (C * jitter);
+    flow = (Paw - Palv) / R;           // mL/s
+    V = Math.max(0, V + flow * dt);
+    curPip = Math.max(curPip, Paw + (insp ? 0.15 : 0));
+    peakV = Math.max(peakV, V);
+    return { p: Paw + (Math.random() - 0.5) * 0.15, f: flow / 1000 * 60 + (Math.random() - 0.5) * 0.4, v: V, insp };
+  }
+
+  // panels in layout units
+  const P = {
+    p: { x0: 186, x1: 712, y0: 132, y1: 212, min: -2, max: 30, key: 'p', fill: false, label: 'Paw  cmH2O' },
+    v: { x0: 186, x1: 712, y0: 222, y1: 300, min: -10, max: 200, key: 'v', fill: true, label: 'Volume  mL' },
+    f: { x0: 186, x1: 450, y0: 308, y1: 446, min: -60, max: 60, key: 'f', fill: false, label: 'Flow  L/min' }
+  };
+  const WINDOW = 12;                       // seconds across the wide panels
+  for (const k in P) { const p = P[k]; p.n = Math.round((p.x1 - p.x0) * S); p.buf = new Float32Array(p.n).fill(NaN); p.win = WINDOW * (p.x1 - p.x0) / (712 - 186); }
+  const loop = { x0: 458, x1: 712, y0: 308, y1: 446, pts: [], prev: [] };
+
+  // static layer
+  const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+  (function drawStatic() {
+    const b = bg.getContext('2d');
+    b.fillStyle = '#232426'; b.fillRect(0, 0, W, H);
+    // header
+    b.fillStyle = '#2c2d30'; b.fillRect(X(176), Y(86), X(718) - X(176), Y(124) - Y(86));
+    b.fillStyle = '#2f6b4c'; b.fillRect(X(90), Y(84), X(172) - X(90), Y(126) - Y(84));
+    b.fillStyle = '#ffffff'; b.font = F(15, 700); b.textBaseline = 'middle'; b.textAlign = 'center';
+    b.fillText('PC-SIMV', X(131), Y(105));
+    b.fillStyle = '#9a9ea4'; b.font = F(6.5); b.textAlign = 'left';
+    b.fillText('PEDIATRIC', X(182), Y(100)); b.fillText('Invasive', X(182), Y(110));
+    b.fillText('Circuit OK', X(218), Y(100)); b.fillText('20 kg', X(218), Y(110));
+    // header icons
+    b.strokeStyle = '#d9dcdf'; b.fillStyle = '#d9dcdf'; b.lineWidth = 2 * S;
+    b.beginPath(); b.arc(X(598), Y(103), 6 * S, Math.PI, 0); b.lineTo(X(604), Y(110)); b.lineTo(X(592), Y(110)); b.closePath(); b.fill();
+    b.fillStyle = '#41b36b'; b.fillRect(X(627), Y(94), 7 * S, 17 * S);
+    b.fillStyle = '#d9dcdf'; b.fillRect(X(662), Y(96), 5 * S, 9 * S); b.fillRect(X(664), Y(105), 1.5 * S, 7 * S);
+    b.beginPath(); b.arc(X(698), Y(103), 7 * S, 0, Math.PI * 2); b.stroke();
+    // SpO2 / PR boxes
+    for (const [x, l] of [[750, 'SpO2'], [818, 'PR']]) {
+      b.fillStyle = '#2c2d30'; b.fillRect(X(x - 26), Y(84), 52 * S, 42 * S);
+      b.fillStyle = '#9a9ea4'; b.font = F(6.5); b.textAlign = 'center'; b.fillText(l, X(x), Y(92));
+    }
+    // left menu
+    b.textAlign = 'left'; b.fillStyle = '#b9bdc2'; b.font = F(6.5, 600);
+    ['DATA', 'UPDATE', 'WAVEFORMS', 'LOGS', 'MODES', 'CONTROLS', 'ALARMS', 'SYSTEM', 'LOOPS'].forEach((s, i) => b.fillText(s, X(96), Y(146 + i * 36.6)));
+    b.fillStyle = '#2c2d30'; b.fillRect(X(176), Y(132), 1.5 * S, Y(446) - Y(132));
+    // panels: frames, grid, axes
+    const frame = (x0, x1, y0, y1) => {
+      b.strokeStyle = '#3a3c40'; b.lineWidth = 1; b.strokeRect(X(x0), Y(y0), X(x1) - X(x0), Y(y1) - Y(y0));
+      b.fillStyle = '#5c6066';
+      for (let i = 0; i <= 10; i++) { const yy = Y(y0) + (Y(y1) - Y(y0)) * i / 10; b.fillRect(X(x0) - 4 * S, yy, 3 * S, 1); }
+    };
+    for (const k in P) { const p = P[k]; frame(p.x0, p.x1, p.y0, p.y1); b.fillStyle = '#7d8187'; b.font = F(6); b.textAlign = 'right'; b.fillText(p.label, X(p.x1) - 6 * S, Y(p.y0) + 8 * S);
+      const z = Y(p.y1) - (0 - p.min) / (p.max - p.min) * (Y(p.y1) - Y(p.y0)); b.strokeStyle = '#3a3c40'; b.setLineDash([3 * S, 3 * S]); b.beginPath(); b.moveTo(X(p.x0), z); b.lineTo(X(p.x1), z); b.stroke(); b.setLineDash([]); }
+    frame(loop.x0, loop.x1, loop.y0, loop.y1);
+    b.fillStyle = '#7d8187'; b.font = F(6); b.textAlign = 'right'; b.fillText('Pressure–Volume loop', X(loop.x1) - 6 * S, Y(loop.y0) + 8 * S);
+    // right column labels
+    b.textAlign = 'left'; b.fillStyle = '#8d9197'; b.font = F(7);
+    [['Respiratory Rate', 130], ['PEEP', 196], ['PIP', 262], ['VTe', 328], ['FiO2', 394]].forEach(([s, y]) => b.fillText(s, X(722), Y(y)));
+    [['bpm', 182], ['cmH2O', 248], ['cmH2O', 314], ['mL', 380], ['%', 446]].forEach(([s, y]) => { b.textAlign = 'left'; b.fillStyle = '#62666c'; b.fillText(s, X(722), Y(y)); });
+    for (const y of [196, 262, 328, 394]) { b.fillStyle = '#2c2d30'; b.fillRect(X(720), Y(y - 14), X(860) - X(720), 1.5 * S); }
+    // bottom parameter row
+    b.fillStyle = '#2c2d30'; b.fillRect(X(90), Y(452), X(860) - X(90), 1.5 * S);
+    const params = [['FiO2', 127], ['Tinsp', 185], ['RR', 243], ['Trigger Flow', 303], ['PEEP', 468], ['Support Pressure', 553], ['Rise Time', 638], ['Pinsp', 724]];
+    b.fillStyle = '#8d9197'; b.font = F(6); b.textAlign = 'center';
+    params.forEach(([s, x]) => b.fillText(s, X(x), Y(464)));
+    const units = ['%', 's', 'bpm', 'L/min', 'cmH2O', 'cmH2O', '%', 'cmH2O'];
+    b.fillStyle = '#62666c'; params.forEach(([, x], i) => b.fillText(units[i], X(x), Y(500)));
+  })();
+
+  const yOf = (p, val) => Y(p.y1) - (val - p.min) / (p.max - p.min) * (Y(p.y1) - Y(p.y0));
+  const lx = (pr) => X(loop.x0 + 14) + (pr + 2) / 32 * (X(loop.x1 - 10) - X(loop.x0 + 14));
+  const ly = (v) => Y(loop.y1 - 10) - v / 200 * (Y(loop.y1 - 10) - Y(loop.y0 + 18));
+
+  let acc = 0;
+  function update(dt) {
+    dt = Math.min(dt, 0.1);
+    const sub = 0.004;
+    acc += dt;
+    while (acc >= sub) {
+      acc -= sub;
+      const s = step(sub);
+      for (const k in P) {
+        const p = P[k];
+        const col = Math.floor(((t % p.win) / p.win) * p.n);
+        if (col !== p.last) {
+          // erase a gap ahead of the sweep
+          for (let j = 1; j <= Math.round(18 * S); j++) p.buf[(col + j) % p.n] = NaN;
+          p.last = col;
+        }
+        p.buf[col] = s[p.key];
+      }
+      if (bt < sub) { loop.prev = loop.pts; loop.pts = []; }
+      if (Math.floor(t / 0.02) !== loop.lastT) { loop.lastT = Math.floor(t / 0.02); loop.pts.push([s.p, s.v]); }
+    }
+    draw();
+  }
+
+  function draw() {
+    g.drawImage(bg, 0, 0);
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    for (const k in P) {
+      const p = P[k], x0 = X(p.x0), base = yOf(p, 0);
+      g.strokeStyle = '#f2f4f6'; g.lineWidth = 2.2 * S / 1.8;
+      g.fillStyle = 'rgba(242,244,246,0.92)';
+      let run = [];
+      const flush = () => {
+        if (run.length > 1) {
+          g.beginPath(); g.moveTo(run[0][0], run[0][1]);
+          for (let i = 1; i < run.length; i++) g.lineTo(run[i][0], run[i][1]);
+          if (p.fill) { g.lineTo(run[run.length - 1][0], base); g.lineTo(run[0][0], base); g.closePath(); g.fill(); }
+          else g.stroke();
+        }
+        run = [];
+      };
+      for (let i = 0; i < p.n; i++) {
+        const v = p.buf[i];
+        if (Number.isNaN(v)) { flush(); continue; }
+        run.push([x0 + i, yOf(p, Math.max(p.min, Math.min(p.max, v)))]);
+      }
+      flush();
+    }
+    // loop
+    const drawLoop = (pts, a) => { if (pts.length < 2) return; g.strokeStyle = `rgba(242,244,246,${a})`; g.lineWidth = 1.8 * S / 1.8; g.beginPath(); g.moveTo(lx(pts[0][0]), ly(pts[0][1])); for (const [pr, v] of pts) g.lineTo(lx(pr), ly(v)); g.stroke(); };
+    drawLoop(loop.prev, 0.35); drawLoop(loop.pts, 1);
+    // numbers
+    g.fillStyle = '#ffffff'; g.textAlign = 'right'; g.textBaseline = 'middle';
+    g.font = F(26, 400);
+    [[shown.rr, 160], [shown.peep, 228], [shown.pip, 294], [shown.vte, 360], [shown.fio2, 428]].forEach(([v, y]) => g.fillText(String(v), X(852), Y(y)));
+    g.font = F(13, 500); g.textAlign = 'center';
+    g.fillText(String(shown.spo2), X(750), Y(110)); g.fillText(String(shown.pr), X(818), Y(110));
+    g.font = F(15, 400);
+    const vals = [set.fio2, set.ti.toFixed(1), set.rr, set.trig.toFixed(1), set.peep, set.ps, set.rise, set.pinsp];
+    [127, 185, 243, 303, 468, 553, 638, 724].forEach((x, i) => g.fillText(String(vals[i]), X(x), Y(482)));
+    // inspiration indicator
+    if (bt < set.ti) { g.fillStyle = '#41b36b'; g.beginPath(); g.arc(X(176) + 10 * S, Y(105), 3.5 * S, 0, Math.PI * 2); g.fill(); }
+  }
+  // pre-fill a few seconds so the first view isn't empty
+  update(0.0001); for (let i = 0; i < 70; i++) update(0.1);
+  return { canvas: cv, update };
+}
+
+const BAY_IMG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwQDAwQEBAQFBQQFBwsHBwYGBw4KCggLEA4RERAOEA8SFBoWEhMYEw8QFh8XGBsbHR0dERYgIh8cIhocHRz/2wBDAQUFBQcGBw0HBw0cEhASHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBz/wAARCAHMAXwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDBHWpl6VWknWEZaqh161jOHkAxVAa+DRtPpWYnijT16yr+dP8A+Eq04dJB+dAGhtPpRtPpWYfFlh2cfnSf8JXYn+MfnQBqbT6UbT6Vl/8ACV2P98fnR/wldj/fH50Aam0+lG0+lZf/AAldj/fH50f8JXY/3x+dAGptPpRtPpWX/wAJXY/3x+dH/CV2P98fnQBqbT6UbT6Vl/8ACWWA/jH50v8Awlun/wB8UAae0+lG0+lZf/CYaaP+Wo/Oj/hMdM/56D86ANTafSjafSsz/hMtL/56D86P+Ey0v/noPzoA09p9KNp9KzP+Ey0v/noPzo/4TLS/+eg/OgDT2n0o2n0rM/4TLS/+eg/Oj/hMtL/56D86ANPafSjafSsv/hMtL/56D86Q+NNMH/LQUAau0+lG0+lZP/Ca6Z/fpP8AhNtM/vUAa+0+lG0+lZH/AAm+mD+Kj/hONL/vCgDX2n0o2n0rG/4TrS/71J/wnel/3hQBtbT6UbT6Vi/8J3pf94Uf8J3pf94UAbW0+lG0+lYv/Cd6X/eFH/Cd6X/eFAG1tPpRtPpWL/wnel/3hR/wnel/3hQBtbT6UbT6Vi/8J3pf94Un/CeaX/eFAG3tPpRtPpWH/wAJ5pf979aT/hPdL/vUAbu0+lJtOaw/+E90v+9R/wAJ5pZ/iFAG6VOKrupz0rIPjzSgPvj86avjTT52whzQBtIMVKTUNpOt4m6NSRUxUqcEYoABS0gpaAMHXN3kMFODXkXiGO93SFJGHNeu6yf3ZFeb62rHfz3oA8l1O+1W2dsTuOazRrmqt0uHrY8SK6lzu71zEDsxOTSAv/25qw/5eH/Oj+3tW/5+X/OoGJB603caALH9v6r/AM/L/nR/b+q/8/L/AJ1XyfWjJ9aALH9v6r/z8v8AnR/b+q/8/L/nVfJ9aMn1oAsf2/qv/Py/50f2/qv/AD8v+dV8n1oyfWgCx/b2q/8APw9B17VT/wAvD1XyfWjJ9aAJTrOpn/lu/wCdJ/bGpf8APd/zqPJ9aMn1oAk/tjUv+e70f2xqX/Pd6jyfWjJ9aAJP7Y1L/nu9H9sal/z3eot5o3mgCX+2NS/57vR/bGpf893qHzDSeYaAJ/7Y1L/nu9L/AGzqX/Pd6g8w0b6AJ/7Z1L/nu9H9s6l/z3eod5o3mgCb+2dS/wCez0h1jUj/AMt3qIMTS5PrQA/+19R/57PR/a2o/wDPZ6bz60ZPrQA7+1tR/wCez0o1XUT/AMtnqMk+tKpyetAFtLrUnXP2h6Xz9T/5+Hq9aJuiqwLYntTFcyftGp/8/D/nR9o1P/n4f861jbOP4DTfJb+7QFzLM+p/8/D0n2nUv+e7/nWr5Dn+E0ht2/u/pQFzKN1qP/Pd/wA6T7VqP/Pd/wA602gPpUZhI7UDKH2zUf8Anu350fbr8dZm/OrvlE/w0jW2R0oAy5NRvgf9c351veHL69e5XdM33hWHcIEbpW34ek23C/L/ABCgD6k8BhnslLvk8VvXYImbniua8BK0tmuGxXR3KlZmB5PrQBEKWkApaAMDVzmM153rf8dehaocxmvPtbH3+O9AHlXiX7r/AFrk7b71db4nBw/1rkrb71ICy/Wm05+tNpgFFFFABRRRQAUUUUAFFFFABRSZozQAtFJmjNACUUUUANooooAKKKKVwHUU0GlzQAtKDmkoGT0p2FccRimFverMVhNcEBQea07fwpcT4JzzSsJySMLNNMhU12cHguTjNaMPgMPy1FiPaI4/Tbl2cLg4rv8AStNFwgJFPt/B0dqelbtrbC1XAqrFJ3Kr6EgXOBVQ6NHuxgVvtIWqJoy1IDI/siIDoKhk0uP0FbZiIqB46BnPz6ci9qoSWig9K6C5Q81myJyc0DMtrZR2qKSBdtaLKKrypxQByl+m1/xq9oHFwn+8Kg1FfnqXQ/luV/3hQM+pfh2f9EWumvP9e/1rmPhyc2q/hXVXv+takBUooopgc/qowhrhdWAw+fWu81hcIa4TVuVf60AeUeLB8smOma4y2+9XaeKx8kg964u2+8aQFputJilbrSYoYBRijFGKQCEUlOpMUAJRRRQA3NFOxTcUAFFFGaACik3Cl3CgAopd4pc5oAjNM3EVNgUxhQBGZKASxpSoo+7QA7OOtG6mFs1PZWcl3KqgE5OKEDCBGmYKoJJOOK7PQPB01zteRDtPqK6Lwj4GWTZLInQ55r0U28NhCI1VRt9q1UTKUjj7PwtDaquV5FXmsoYRgcYq/dXg5C1kTSO5OKdrGb1BnSM8HNRm/ZelRmMnrUEkRqWL2dyY6izHBqzFIZOazUgJatK2QqOaTNkrIsKtKSAKfnimlC1IqxH1qKRas7KjdKAMq6B5rLmBzW3cx5BrJmjwTQBRYVBKOKuslVpk4oGjltUGGNO0X/j5X/eFLqg+bpSaL/x8r/vCgZ9R/Dj/AI9UrrL7/WtXJ/Dj/j1Susvv9a1AFOiiigDE1kYWuD1fO1/rXfaz92uD1b7rfWgDyfxX92T1zXFWv3jXb+K/uyfWuKtPvH60gLLjJpAOKe3WkoYDcUUppKQCGkpTSUAFNNOpDQAlFFFACYprAU+kIoAiNJipCtIVoAauRT8mmjigtigB2aaaTfSbsmgBTSHpRz+FB5FIBIV8yQKO5r0/wb4eEzIxTPzCvPdFtzNfICDjIr6R8EafFHbKdvNVEiRuabYJZ22AuMVh6tl3YA11V5JsVgOlctefO5ra5lbUwXgbJ5potzWn5WacIc1LZSRl/ZWPpTTYsTW2luPSpRa57VJZhjTWC5yKbs8vituaMquKy5U5pDGKN1TLHTYkNWgvHSgCvs5qN09quKmTSSRcUDMa4Tg1lTJya37mPg8VkTpyaAsZbpVWYYrTdMVRmXmgZyWqLlqj0YYuV/3hVzU4/mqDSUxcrn+8KAPp34c8Wi/hXW3vMrVyPw74tF/Curu/9a1ICvijFLRTAxNZGFrhNV6P9a73WfuVwmpjhvrQB5P4tGFf61xNp9413Pi8YV/rXDWn3jSAtt1pKV+DSZosAUhFLRRYBhpKcRTGO2iwC001JHG8rAIuc11mgeEJdSdAyHmiwHHZpa9Q1P4ZTQRBo4yeM8V59qukz6a5V0I5osBQoqFJCakG4ngUWAdTTmrcFhPORhDzWtbeG5ZcFlIosBzW0k9DThAzdjXbReGI4xlyKVtMtIPvEcUWA46OwZ+xq5FpLP2Nbr3FlBnpxVZ9bgj+6tICsmhE9aux6JbxrudRmqra8T90VVn1yVlxtOKTA6nR7O2W4UqgHNe6eE4V+zjGK+X9P12aO5X3NfQPgTWWmt0DNzkVcSJI7HU4wu6uVuQQ5rsLiJrlWIFcxeRFHYEdKuxnYz1Ump0jNM34PSp0kWgokSMntU6wnFRrKB0qdJ6kopXEZHWsuaPmt+ba65rJniyaTGVolq2E4qOOPFWAKCiJV5pXXipFXmlZcigDKuV4NY068mt66Xg1jTryaAM6RcVQmGWxWm61Sljy9AHLamuHqvpg/wBJXj+KruqqfM4FRaVCTcL/ALwoA+jfh7xZJ+FdZc/6xq5TwGNlmv4V1U5Jc0AQ0UUUAZGtgbDXC6l0b613WtfcNcNqAyG+tAHlHjAfK/1rhLT7xrvfGQwkn1rgrT7xpAW360ynt1pKYAKKMUYoAKhmQtU2KcBQA6xl+zyKT0r1vwRr1pE8fmuBx3NeQOtMWaWI5SRl+lAH1BrXi3TFtgFlGceteEeL9UgvZmMb55PeuUku7qU4a4c/jU1tpktw+SxNAFe1spbhsBTjNdXpnht8BmXitTR9NWJBlBmt2e7jtITwAcUAUobKCzXLAAiqt5rMVuCEI4rC1jXWLMENcxNdzTscnigDo7vxG7khTWJcanLKT8xqngnvS7aAGtIz9SaYBzUu2kxSYCA804tkUlA60rARqTG4YdjXoHg7xU1rKiFsDcK4KQUW0720isp6HNNOxLPsHw9rEd/ajkZNRanah2YgV4b4P8ffYpI45nIGa9u03XLTU7ZGEgJb3rRMhowriFkJqushQ1013ZLOpKEGsG6s5IicrTJuM870NOWf3qmQymm7yO9ItGmJ896QjdVBJOeTV2NsipGh20UlSYzTCpFIoVRQw4pVxQ3SgZRuV4NY865JrauOhrImHJpAUHSqUi4etJxVGZPmoA5zUlHmGodOkRJ15/iFS6uCua5aK5lW6Xn+IUwPqnwKyyWi4rqZxhzXCfC+VpLNMn0rvbn/AFjUAVqKKKAMrWwNhrhb/o/1ruta+4a4W+6P9aAPLPGX3JPrXn9p9416B4y+5J9a8/tPvGkBbbrQBQ3WgdKYC0UUUAFFFFACNzULCpjTWoAgUfvBmum0peRXOov7zpXTaYMCgDqIZVijzkdK5vXNTY5APFXbiYonXtXLajOXYg0AZssjSNkk0KoApM0CgBaKdTaACiiigBMUdKWikAnBpjJT8UopCIV3IwK5BBzXW6F4wurEohdtoPrXMgAkVcW3VkHrQm0K1z2fRPHiSqgkkHPqa6231u1vEGXUk+9fNqwmM5V3H0NX7bVbm0I2yScf7VUpkuB9DPbW1wMh15rPuNI7o1eTWfje8twPmY49a3LX4l3CgBgPxquZMXK0debGSI960rSL5csa4lviOXHIX8q39I8RLqCDpmgZ0hVccVGy00P8uaYbznaRSYx2MU1jQXBGc1Ez0hkM54NZM3U1ozNwazJn5NSBA1VnHzVOz1Ulk+amho5/WUDZ45rklixdrx/EK6/VTnNcqv8Ax9L/AL1Az6P+FwxaJ+Fd5dH961cJ8L/+PRK7u7/1rUwK9FFFAGVrX3DXC33R/rXda39w1wt90f60AeWeMvuSfWvP7T7xr0HxkPkkPvXn1p940gLbdaB0obrQOlDAdjikp3am0gFAzQRihetK9AEdNc06o36UALCcvXTaf90VzEJw9dFYPwBQBdueVrmr5MNmunm5T8K5+/Tk0wMcHmpMcVGwwakXpTAWm0ppKACiiigAooooABS45pKTPNICxHFnFXkhYAVRjk24q8LjCikBII270eXz0pn2sUhvQKVgJgP9mjYD2qA34pBqAzRYDRg0prg5Br0TwzpLW8YJPpXE6Teq5Ar0vRmzCKq5JtFgq4qq55yKfKaiHvTAcJD60M/vTKRulAEUz8GsyZuTV+boazJuppARM1VZTk5qZqryUDRlX43A1zLLi5X/AHhXUXn3TXNSf8fS/wC9TGfQnw0kK2aY9q72dtzsa8/+Gx/0RK76X75+tADKKKKAMrW/9Wa4e8GQ/wBa7jW/9Wa4i7Gd/wBaAPLPGi4jk+przy0+8a9G8bAeVJ9a85tPvH60gLrCkp+OKYaGA4c0hFKtKRSAaOtOODTKdQAw1G4zUhppoAjThq2bKXBFY3Q1btpdrUAdQMPFmsa/TrWpZyeYuKivoetMDk5VIahelWbqPDGqq8UwFNFKaSgAooooAKUDNJSjrQA8LTGGDT80xjzQAo7VZz8ozVX0qYHIpMBSRTGPtQabmkAmR6U3cAemKlIGKrSHB4oA6PQ8tMMdK9d0RD5I+leTeG13SD8K9l0WL9wPXAp2FYtyJgVBirsyEdaqkc0BYj2mmsOKnprAYphYozdDWbMOTWvOuQazJV5NAWKTCq8lXGAqpNwaBmZefd6Vy8h/0pf96uquhlDXKXHy3Q/3qAPoL4bf8eiV38v3z9a4D4af8eSfhXfy/fP1oAZRRRQBla5/qzXE3X8f1rttc/1Zribr+P60AeXeNv8AUyfWvOLT7x+tej+Nv9TJ9a84tPvH60gNDtTTTu1NNDAVaU0i0ppARtTxTG604HIoAaaTNKaaaAI3pY3w1I3NR9DQB0umzcjmtOdA65x2rmrGfaRXSwyLJF15pgc/ewYJ4rIcbWrqb2DIPFc9cxFWNMCA9KSl60YoASilxRigBKB1pcUdDSAWmnmn44puKLgIKlXpTAKkC0AFNIp1I1IBN1J5PmHikqSOfynzjIoA6Tw9bTLKMISOK9c0mSVIgCuOBXA+FtfsY1CyIN/FelWeq2k0fyAUwJpJS3UVAQfSrDTRseBTA6noKYEQHtSMOKtYBHTFRSYFAFGYcGsyYcmtSeQYPFZ8hDZ4P5UAUmBqlP1q/I4HQH8qoTHdzg/lQBQn6VzN1CWuVx/ero7hyBwD+VYx3NOvynr6UAe4/DUbbNAfau/l++frXA/DxgtuoORXeucsaAG0UUUAZWuf6s1xN1/H9a7fWv8AVniuJuh9760AeW+Nv9TJ9a84tPvH616T44B8mTjvXm1p94/WkBodqaad2ppoYCiikHSjPNIBDR0pSKSgBDTWpxppoAjIpmKkPFMxQBJC+09a6DTp84Ga5roa0bKcqw5pgdLMm9TWDfQdeK3IJRImCaq3kO4GmBzBGGNJVi4iKMfSq9ABRRRQAUnelpO9JgO7UlL2pKQCjrUy9KgHWpl6UABGaYafTDQA01GeTUjVH3oA2tHj/eA16roY/cjjtXlmkNh69X0AZhH4UwNknAqWBtzAVFNS2x+ZfrTA34bVWjBpWtF9BU0B/crTiaAKL2EbdQKiNhEP4R+VXmkFML+1AGbJp8X9wflVCeziH8A/KtySQelZl0c0AYs9nDj7g/Ks0WURlB2L19K2LhuKz1OZR9aAPR/CKLHGoAA/CutfqeK5LwscItdc3SgCKiiigDN1gZjNcTPyW+tdvrHERriJ/vN9aAPNvHI/0aTjnNeW2n3j9a9T8d/8e8n1ryy0+8frSA0O1NNO7U00MAHSgdaB0o70gA0lKaSgBDTTTjTTQAhphFPNNoAYRT4X2NRUZ4NMDobG5zgZrWZRKlctZT7WFdPYyeYoFMDI1C325OKxpFwa6/ULfcpOK5m7h2seKAKdFFFABSd6Wk70mA7tSUvakpAA61MvSoR1qZelABTDT6YaAGtUfepGqM9aANvR1y4r1vQFxAOK8l0aRVkGa9a0GaMwADHSmBqXLbaS0ky6/Wm3PPSmWinevHemB10H+pWkkbrTbcnyVpJDQBEW5pGOKTvQ3SgCFzVC5NXnqhc0AZU7c4qjkiQfWrlx941S/wCWg+tAHo/hb/VrXYk5Fcd4W/1SV2B6UAMooooAoa2MRGuGn+831rutd/1ZrhZ/vN9aAPN/Hf8Ax7yfWvLLT7x+tep+Ov8Aj3k+teWWnU/WkBodqaTTu1MNDAUGmk0tNNIB1JmkzRQApOaaaUnFNoAKbTqaetAC54qJxUlNYZFMBIW2sOa6TS7nG0VzGMGtKwn2svNMDspR5kXNc5qEGCTit20m82MDNVNQhyCcUAcnIMMaZVm5jwxqsKACk70tJ3pAO7UlL2pKLAA61MOBUI61MKLAFMNPphosA1qjIqQ03FFgJYJ2hO4c16l4TuGntweR0rykcCvRfCmoiGADHpQB6GV45pYSN4A9appqaSLzilivYxIOR1pgdZbnEQofmq8F3EYVy1Nkvoh3FAEh4NIzccVVOoR56imtqMfbFAEjk+lULg1M+oIfSsu7vwWwMUAQTcmqWcSD606a79qzzd5kH1oA9T8Lt+7WuwU5FcN4Tk3xqfeu5RCFzQAYoxS0UAZ+u/6s1w868t9a7nW/9Wa4uYct9aAPMvHQxbycd68rtfvN9a9Y8dj/AEeT615RbdW+tIC9nimHrS5pKGAU006mmkAUUUUAIaSlNJQAU09adSEUAIaOtB4pAc0wEZadC+xhRTc4NMDqNKueADWncJ5iE4zXNaVNhhXTRnfGKAOa1CDBNZDDDV02ox9a52YYY0AR0nelHNJ3oAd2pKXtSUAKOtS9qiHWpQMigBM0wuoOGOKkK4qJwp69aANWx0CXU13QMTT7vwte2i7nU4rY8Ka3Fp6AOBWlrviaK6hwuKAPPJF8tirdc16R4R0+Oa2BPFecTt5spb3r1bwWuLMfhQB0p0yJF+9TItNVpBhu9XJjgU+0HzCgDQi0sGIDeaik0wrkhjitmHmIVFP3oAwjY89TUbWJXua1GHNIVoAyWszWfc2xDV0Ljisu5GDQBiSwMazzBiUZ9a3ZOlZzj94PrQB6F4QXEafUV6Ap+SuC8Jf6tfrXdr0pAIaKU0YpgZ+t/wCrNcbJxu+tdprX+rNcbIMl/rQB5r47H+jyfWvJbYct9a9c8djEEn1rya3XlvrQBYooopMAppp1JikAlFGKKAENJSkZpKACiiigBrDNMHBxUtRtwaYCg0jCinCmBNYOVcelddYybkArjIm2uK6fTJCQtAFi/j3KTiuXukwx+tdhcrmOuYvk+Y0AZlJ3pW4pB1pAO7UlL2pKYAOtTDioh1qToKAFJ4qJgDT+tJigCPDDoSKTLHqTUoAxzUb57UAA6j616z4M/wCPL8BXkye9eseDWAsx+FAHXTVJafeFQzODT7Q5Yc96AOmh/wBWKinqSE/uh61FKc0AVG60Gg9aRjQBDJWXdda1HrLuutAFGTpWc/3x9a0ZOlZz/fH1oA9F8Jf6tfrXdr0rhPCX+rX613a9KQAaWkNLTAo6x/qmrjX/AI/rXZax/qmrjX/j+tAHm/jz/Uv9a8ogH3vrXq/jz/Uv9a8pg/i+tAEp60lB60UmAUUUUgENJSmkoAKQ0tIaAEooooAKjepKjbk0wAU4U2nCmAIcMK39MfpXPZwRW3pbcrQB0L8xdK5vUBhjXSn/AFNc5qP3jQBit3po60+TrTB1pAP7UlL2pKYCjrUnUVEKcd78RKWPtQA/FGKZ5V4P+WLflTfKvP8Ank35UgJKTFR+Vef88W/Kjyrz/nk35UASBRXpnhVsWY59K8wVLnODC/5V6V4ZJW0AYYPoaAOpaX3q7Yvlh9ayt3NXrVyCuD3pgdfCw8oUyQg1VhmbyxStIaAEbrSNimFjQWNACOOKyrr71abHIrMuvvUAUJOlZz/fH1rRk6Vnv/rB9aAPRPCX+rX613a9K4TwmcIv1ru1GVzSADS0hpaYFHWP9U1ca/8AH9a7LWP9U1ca/wDH9aAPN/Hn+pf615TB/F9a9W8d/wCpk+teUwfxfWgCQ9aKU9aSkwCiiikAhpKU0lABSGlpDQAlFFFACHrSYoPWimAmKWiimA1uorX0w4K1kN1FamnH5loA6hTmEVz+ojk1vwnMQFYupryaAOfk4NItOl4NNWgAbikJ4oY80h6UAWbCD7RMinucV6x4U8HWtwiMVGT615TpbFZ0we9e1eEJpmijC0AdLH8PbVlBwlKfh7Zjslbtv9oKDNOdnU8mgDAHw+su4So38A2a9kroCzHvUbb/AFoAwP8AhA7I87VqaPwfbxD5SAK1j5maTLGgDN/4RqEdxUi6FHH0Iq7tc00xuO9AEYsNoxuGPrSGyOODUhDr15pQxFAFU2bA9ad9iJHNWQwpHdgKAM+W3MYrIuR81atxIxzWVOrE9KAKMwwKzn++PrWnKrY6VmyKfMH1pAd74WOFTnuK9AiB8vNee+FxgJ9a9DhB8oc0XAa3WlpG60tMCjrH+qauNbq/1rstY/1TVxrclvrQB5146UtBJj1ryeMbd31r17xqP3Mn1ryN/vP9aAF60ZpoNFJgLmlzTaKQCk03NBpKAHZppNFIaADNLmm0UAFFFFMAooopgNbqK0tOzlazWrT037y0AdPAD5YrK1NcZrXt+EWsvVu9AHMzfeNR1JN940wdKAAcmnEcUlFAC28vkyqwHANei+HfGsOmogzkjrXnNIVP8PBpCue/2nxNglAXgGtq18SLqGNg3Zr5zsN6SLzXpHhfUHikiFK9hcx6bNqUsIyYjiqTeI9pwUIqyX+1RJnuKrNpMT8k0uYXORnxHg/dzSf8JET/AA07+xovaj+x4geoo50PnQDXz6Uv9ut+FN/smP1pDpcY7ilzoOZEqawZDwM1OLpmGcYqkbJYuV609MjrRzoOZFr7WQRxT5LmTbkKcVV25Oajub1ooioo5kHMjN1LWvswO7iubl8a20b7S4zmqPiWO5vN2wkc1wj6Hc+aS2TzRzIOZHob+MrVxywqn/wldm8gHmjrXFtpMyr0NVksJVmGV70udBzI+h/CGqxXCp5ZzzXp9vIWiGRXifw7hZAmRj5hXtVuP3Qqrgncc3WloIyaKZRR1j/VNXGt1b612msAeU1cY45bHrVAcB41/wBRJ9a8ifq/1r17xoD5Mn1ryKXhm+tADBS0i8ilpMAooopAIaSlNJQAUhpaQ0AJRRRQAUUUmaYC0UmaSmANWnpv3lrL7itbTF+ZeKAOog+4tZWsdTWvAoCrWPrJ+agDmpvvGmDpT5TljTB0oAWiiigAp6DJplOQ4pEsu2pw616D4Xh8yWKvOIZdjjNdz4X1cQTR1EjOVz2KG0KxJ9Kilt5D904pLTV0nijyR0pl3qCRDINc8oSexjKMmILG4I++aPsFx/fNVV1sHvTv7aX1FYtTI5Zk/wDZ8/8AfNL/AGdN/fNV/wC2l9aVdZQn7wotMXLMuQ2LofmbIqb+zhJ3IqvFqsf96rC6oh6EUWmFpkq6YFHU0h0uJxzR/aqdMil/tJVGc0+WYWqGRqGiQAE4rBbQY3YkDitPWvEkUCnJFcwvji2VypcdaOSYctQu3GhQqvIrFfSIFlHHerF14wgccMKy015JpRj1rSCa3LipdT03wrbpCqBR3r0u3B8kV5n4TmEoQj1FenwD9wK6EdERD1ooPWiqRomVtXH7o1xkg5fHrXaat/qjXGzdW+tWM8/8ZD9y/wBa8huBhn+pr2Hxh/qX+teP3fDP9TQBCnSlPWkj5px61LASiiigBDSUppKACkNLSGgBKKKKACmnrTqaetMApDS0hpgKgy1bulLll4rCT7wroNIBytAHSIuI1rndab5j9a6MnCDNcxrTZc/WgDBbk0Y4pD96lpAFFFFMApQcUlGcVLEPzW1ob4nTmsYcitLSm2yqaTFynsGjvuiTk9Kn1AfL1NZ3hx98a59K1tQQbKLDsYAU8/MaNp/vH86cRg4pCKVkFkJtP94/nT0U5+8aZz61Imc0WQ7IuW4II+Y1qRuNtZUR6VejPFFgsiwDk1K5/d0yCPe1asdgHQZNFgsjyzxfv8t8Z615gBI1wfvda998R6EkkbZx1rhF8ORRylsDrTsTY5m3spHGTmtSytDHIM+tbrWaRJwKzmfZMB70uUOU9U8GghU+or1S3Y+SK8l8GS7gn1FesWwPkinYLD260UNwaKY7FfVv9Ua42bq31rstW/1RrjZurfWqGcF4w/1L/WvH7v7z/U17B4w/1L/WvH7v7z/U0AQxU5utNipzdaTASiiikAhpKU0lABSGlpDQAlFFFABTT1p1NPWmAUhpaQ0wHRDLCuk0hfu1zkPLiuo0kfdoA2JxiPiuU1RvmPPeupujiKuR1JsufrQBmd6WkxzS0AFFFFABR3ooFJgSA4rQ044kBrO9Kv6ef3gpDPVvCzZjX6V0F+B5dc34VOUX6V0l/wD6qgZzr/fNIelK/wB80h6VJIw1JH1qM1JF1qgLkQ6VdTpVOHtVxelAF60PzCt+3GVGK560PzCuitfuimgMbXR+7auFl4c/Wu+1xf3Zrg5xiQ/WmBVuPuVhS/64fWt24+7WDL/rh9aB2PTfBfRPqK9fs+YBXj/gz7qfUV7DYf6gUDFcc0U6Uc0zNArEGrf6o1xs3VvrXZat/qjXGzdW+tAjgvGH+pf614/d/ef6mvYPGH+pf614/d/ef6mgCGKnN1psVObrSYCUUUUgENJSmkoAKQ0tIaAEooooAKaetOpp60wCkNLSGmBJb/fFdVpYwFrlrb74rrNMX5VoAu3hxHXI6g3zn611V+37s1yF6cufrQBUzRmkopAOopuaXNMBaVaSnLQApq5YHDiqjdKntG2uKRR6r4SbKL9K6i/5iFcd4QkJRfpXYXnMQoA59x81NPSpJB1qMUrCsMNSR9aa1CHmgLF+E1aWqUJ6VdQZFMLFy04cV0lryornbQfOK6W1A2CgLGZrQ/dGvP7n/Wn616DrY/dGvPrr/Wn60wKlx9ysGX/XD61vXH3KwZf9cPrQM9L8HHCx/UV7Bp/+pWvHfB5+VPqK9h04/wCjqRQBYlqGnyHmkoAr6t/qjXGyjlvrXZar/qz9K4+fgt9aCTgPGH+pf615Bd/ef6mvY/FiboX+tePX67ZGHuaAK0VObrTI+lKetJgLRTaKQCmkpDSUAOpDSUhoAWim0UAOpp60UUwCkNLSGmBNaffFdbp2Aq1yNr98V1WnH5VoAsX5PlmuSuzlj9a6y9U+Ua5O7HzH60AVKKKKACiiigBc09ajp6GgCRulLbHD00nIpEbYcigZ6d4PfKrz2rtbkjyh9K8/8ESGQLz2r0SeMtAMDtQM5+XvUQ6VYljIyMVCYyOxpWAjY0KcGlMbHsaTyn7KaLAWoDmtCI1nWsUhPIrSWBwBigC/aH5xXTWvKLXMWUUm9c109tGwVaYGXrg/dHFee3X+tP1r0bWkJiOa87vgFlP1oApXH3KwpR++H1rbmOVrFl/1o+tAHo3hH7qfUV7DYEC2WvG/Cb4VPqK9f04sbdaALT9aKCcU2gCPUxmM1x9wuGb612Oo8o1chdjBb60EnDeJ13Rv9a8b1kbZmHua9o8QjKN9a8b14YuW+tAGZGacetMSn0mAUUUUgENJSmkoAKQ0tIaAEooooAKKKKYBSGlpDTAktvvCuo0vnbXLQ8NW/pN2isAaANm/XEVclejDN9a627cSRDFcnfqVY/WgDOzRmmk80oNADqKTNLQAUq0lKKAJaY3Q0obFITmgo7LwZqC2rgMeMV7TpM1pfwqGYcivmu2uHgcFTXU6d4pntQAHIwPWgD2270u0V+GFVf7PtQM5Fecx+NGdfnk5pT4vyMeYPzoA9CNraDvR5FmO4rzk+K1P/LT9aY3ilf7/AOtAHpBFov3SM0z7Tbp/EK8zm8T8fLJ+tZ0niOZicP8ArQB7JbanbI4yRW0mt2oUfMK8EtdWupJBhya6a2vZiilyaAO81vXYDEcGvM9U1yFXYj1q3qF1vjIJrh9TOScHvQBtDXUm4piyrJICPWuUjYoc1dg1IRyAH1oA9h8LcBPqK9k05h9kWvDPCN4J1jx/eFe36X/x5rQBbY03NDHmm5oANROI2rkLs8t9a67UuIzXIXZyW+tBJxfiA/K31rxrxCcXR+teya/91vrXjfiL/j7P1oAy0NSVEnSpRSYBRRRSAQ0lKaSgApDS0hoASiiigAooopgFIaWkNMCSAZNadkgVhWXA2D1rVs2DMMUAdDAvmIBWZqdgDzWracKKS9XcKAOJng8smoK1dQTaTxWUaAAdadTR1p1ABRRRQAUZoooHccDT1cioqXNAywHz3P507j+8fzqsG96N3vQBZyP7x/OjC/3jVbd70bvegCwUB/iP505I1yMmq2/FKJSKANuyuhbkHPStpPEACgZFcZ5x9aUSH1oA6u41UTDG6sO7kDk1SEretL5hbrQAHgVVLYlH1qyW4qoeZB9aBHq/geXPlj/aFfQeln/QUr508ENtMf8AvCvoXSXzZJQBbY80m6kbrSUAJfvujOa5S66t9a6W8bMZzXM3Xf60COM1/wC631rxvxF/x9n617Lr4JVvrXjXiEf6WfrQBlJ0qUVGlSUgCiiigBDSUppKACkNLSGgBKKKKACkJpDQeBTAcKcq7jioi2BT4HBkUZ70AaVvp/mY4rdsNGJwQtP0uJXRCRXVaeI0wDQBlixaFMkYxVK5kUIc9RXS6pKiwnHFcFf3BLsAe9AFC/YOTisphg1flPrVCQ5NJgN6GjNJRSAM06m0ooAdilptONADaTNLTaAFzSbqQ59KQA0AO3Uuabg0bTQA+im8+lLg0ALSim7TS4NAD92KUNUfPpRnApoaJjkiq/SQfWr0MRkj4Gaia1YSDI70wPQvBbYMf+8K+gtGf/Qkr568JfI0Y/2hXvuiv/oKUCZrF6ZvqFpME80zzaBEl3koc1zl0v3vrXUT4cVi3tuFUmgZwGvj5G+teNeIsfaj65r2XxIdiN9a8Y191NyfXNAGQsgBwamDA1AoQnkVINg6ZoAkopvHvRx70AKaSm4B9aXb7mgBaQ0Y+tJQAZppp+KMCgBmKRnAGM088VGw56UAIAZOFGTVyy0i8mkQpGSM1JpXzTKNo6+lep6DZr5IfYOOelAGJp+lXMMKbkOe9bthp1w+MIavLebpfL2jg11mhgNtJQflQBwGv6ddw2rkRtXmMrzq7iRSOa+mtegje0YFBXievWcaPJhQOaAOJkcmoDzVi6QqxwO9V88UmAmKMUZozSATFOApM0oNADqKTNKTQAhFJilJpuaADpRmkyaTmgB2aWmc0ooAfmjNN5paAHUUgo5oAdmo5ASKfQcYpoEammlRFzUszx7+orHWRlXAOKhJcuMsetMZ6P4bceZHg/xCvetEb/QEr558J5Lx8/xCvoHRmxYRigDQkcZNRbxSOwyaj3CgRvG1dRypP0rNv7WR0IRGJ+ld4IkIxtFCQRj+EflSuK54B4k0LUJ0by4XPPZTXj+s+Ddba4JFlMRnshr7f+zRM3Man8BUn2K3brDGf+ACi47nwP8A8IfrS8/YZ/8Avg0h8N6wnBsJ/wDv2a++f7PtT/ywj/74FRtpVmetvF/3wKLiufA50HVh1sZ/++DUbaPqg/5cZ/8Avg197HRLBhzaxf8AfA/wqJ/D+nHraxf98j/CgLnwWdM1Jf8Alym/74NMNlqC9bOb/v2a+738OaYc5tIv++RUDeGNKP8Ay5xf98ii4XPhU216P+XSb/v2aTybwdbab/vg19yP4Y0o/wDLnF/3yP8ACq7+FNJP/LnH/wB8ii4XPiLy7of8u8v/AHwaTbcf88JP++TX2rJ4T0gk/wChx/8AfIqq/hHR/wDnyj/75FFwufGLCf8A54uP+Amm/vf+ebfka+xJvB+jHrZR/kKqP4L0Tr9ij/IUXC58nWtxPbyBhCxwc/dNdXZ+Nbi1gKeQw49K+gH8G6Lj/jyj/IVUk8FaIx5sk/Ki4XPA7LxbdvdbjC2CfSvRtC8WuqJujbP0rsf+EM0VMFbNB+FTx+HdOi4W3UUXC5y+q+LjJbkbTXlutaw8rv8AL3r3ebw/p8gw0AIrMn8F6LKTvs1NFwufONxeF2PFQ+YCOtfRE3w/8PlCTYrXPXPgPQlmwLTA9mpDPF/M96TzPevYm8C6IP8Al1P/AH0ajbwRov8Az6/+PUAeReYPWl8wetesHwVow/5dv/Hqjbwbo4HFt/49QB5aJB6ijzF9RXpb+EdJHS3/AFqs/hbSx0g/WgDzzzB60nmCu8fw1poziD9art4e08f8sf1oA4rzPel8wV2DaDYj/ll+tRNodkP+WX60Acp5go8wV0p0azB/1f61GdItB/yz/WgDnxKPWl8xfWtl9Ntl6JULWEA/goAzPMHrR5o9avmzhH8NNNrEP4aAKfmj1o3ZGasNBGOAtRtGo7U0AxTmkxlwB1zTtgUcVZslDTKCO4phc7rwhYysY228bhXuWmgx2SA9a4HwdaxG2Q7BnIr0AfLGAOBQA9nOabvNQsxz1pMn1oA//9k=';
+
+const host = document.getElementById('viewer');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.VSMShadowMap;
+host.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.enablePan = false;
+controls.enableZoom = false;
+host.addEventListener('wheel', (event) => {
+  if (window.parent === window) return;
+  window.parent.scrollBy({ top: event.deltaY, left: 0, behavior: "instant" });
+}, { passive: true });
+controls.minDistance = 1.2;
+controls.maxDistance = 7;
+controls.minPolarAngle = 0.25;
+controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.autoRotate = false;
+const TARGET = new THREE.Vector3(0, 0.74, 0);
+controls.target.copy(TARGET);
+const VIEW_R = 3.72;
+function viewPosition(az, el, r = VIEW_R) {
+  return new THREE.Vector3(Math.sin(az) * Math.cos(el) * r, TARGET.y + Math.sin(el) * r, Math.cos(az) * Math.cos(el) * r);
+}
+camera.position.copy(viewPosition(0, 0.02));
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd5dde3, 0.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.5);
+key.position.set(1.0, 5, 1.8);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1.5, right: 1.5, top: 1.5, bottom: -1.5, near: 0.5, far: 12 });
+key.shadow.radius = 10; key.shadow.blurSamples = 20; key.shadow.bias = -0.0004;
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+fill.position.set(-3, 2, 3);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xe6f0ff, 0.5);
+rim.position.set(-2, 3, -3);
+scene.add(rim);
+
+// ---------- materials ----------
+const M = {
+  white: new THREE.MeshPhysicalMaterial({ color: 0xf7f8f9, roughness: 0.3, clearcoat: 0.35, clearcoatRoughness: 0.35 }),
+  alu: new THREE.MeshStandardMaterial({ color: 0xbfc3c7, roughness: 0.42, metalness: 0.4 }),
+  aluLight: new THREE.MeshStandardMaterial({ color: 0xd3d6d9, roughness: 0.32, metalness: 0.45 }),
+  silver: new THREE.MeshStandardMaterial({ color: 0xeceef0, roughness: 0.2, metalness: 0.75 }),
+  black: new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.4, metalness: 0.2 }),
+  housing: new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.25 }),
+  tyre: new THREE.MeshStandardMaterial({ color: 0x55585d, roughness: 0.8 }),
+  hub: new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.35, metalness: 0.4 }),
+  cavity: new THREE.MeshStandardMaterial({ color: 0x0b0c0d, roughness: 0.95 }),
+  strip: new THREE.MeshPhysicalMaterial({ color: 0xeef0f2, roughness: 0.25, clearcoat: 0.6 }),
+  purple: new THREE.MeshStandardMaterial({ color: 0x7c77b0, roughness: 0.45 })
+};
+
+const unit = new THREE.Group();
+scene.add(unit);
+function add(geo, mat, x, y, z, parent = unit) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+const rbox = (w, h, d, r = 0.015) => new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+function decal(w, h, tex, x, y, z, rotY = 0, parent = unit) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.position.set(x, y, z); m.rotation.y = rotY; m.receiveShadow = true; parent.add(m);
+  return m;
+}
+const screwDot = (g, x, y, r = 5) => { g.fillStyle = '#2a2c30'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
+
+// ---------- dimensions (metres, from the reference photos) ----------
+const BASE = { w: 0.476, h: 0.378, d: 0.52, y: 0.13 };
+const BODY = { w: 0.332, h: 0.682, d: 0.33 };
+BODY.y = BASE.y + BASE.h;                 // bottom of main unit
+BODY.top = BODY.y + BODY.h;
+BODY.z = BASE.d / 2 - 0.012 - BODY.d / 2; // front nearly flush with cart front
+BODY.front = BODY.z + BODY.d / 2;
+const bodyCY = BODY.y + BODY.h / 2;
+
+// ---------- cart base ----------
+add(rbox(BASE.w, BASE.h, BASE.d, 0.03), M.alu, 0, BASE.y + BASE.h / 2, 0);
+add(rbox(BASE.w - 0.002, BASE.h - 0.002, 0.024, 0.02), M.white, 0, BASE.y + BASE.h / 2, BASE.d / 2 - 0.011);
+const baseSide = canvasTex(520, 380, (g) => { [[22, 22], [498, 22], [22, 358], [498, 358], [22, 190], [498, 190]].forEach(([x, y]) => screwDot(g, x, y, 4)); });
+for (const s of [-1, 1]) decal(BASE.d - 0.03, BASE.h - 0.02, baseSide, s * (BASE.w / 2 + 0.0008), BASE.y + BASE.h / 2, -0.01, s * Math.PI / 2);
+
+// casters
+function caster(x, z, brake) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); unit.add(g);
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 24), M.hub, 0, 0.124, 0, g);
+  add(rbox(0.074, 0.03, 0.08, 0.01), M.aluLight, 0, 0.105, -0.008, g);           // swivel head
+  for (const sx of [-1, 1]) add(rbox(0.012, 0.07, 0.07, 0.005), M.aluLight, sx * 0.031, 0.07, -0.004, g); // fork legs
+  const wheel = new THREE.Group(); wheel.position.set(0, 0.052, 0.006); wheel.rotation.z = Math.PI / 2; g.add(wheel);
+  add(new THREE.CylinderGeometry(0.052, 0.052, 0.046, 40), M.tyre, 0, 0, 0, wheel);
+  add(new THREE.CylinderGeometry(0.038, 0.038, 0.05, 40), M.hub, 0, 0, 0, wheel);
+  add(new THREE.CylinderGeometry(0.012, 0.012, 0.064, 20), M.silver, 0, 0, 0, wheel);
+  if (brake) add(rbox(0.04, 0.012, 0.035, 0.004), M.aluLight, 0, 0.09, 0.05, g);
+}
+const cx = 0.182, cz = BASE.d / 2 - 0.065;
+caster(-cx, cz, true); caster(cx, cz, true); caster(-cx, -cz, false); caster(cx, -cz, false);
+
+// ---------- main unit ----------
+const T = 0.045;                 // side-panel thickness (left side holds the access bay)
+const BAY = { z0: -BODY.d / 2 + 0.06, z1: -BODY.d / 2 + 0.25, y0: BODY.h - 0.36, y1: BODY.h - 0.13 }; // local to body
+// core shell (right part)
+add(rbox(BODY.w - T + 0.01, BODY.h, BODY.d, 0.02), M.alu, (T - 0.01) / 2, bodyCY, BODY.z);
+// left side panel with the bay opening
+{
+  const b = 0.006, D = BODY.d - 2 * b, H = BODY.h - 2 * b, r = 0.014;
+  const s = new THREE.Shape();
+  s.moveTo(-D / 2 + r, -H / 2); s.lineTo(D / 2 - r, -H / 2); s.quadraticCurveTo(D / 2, -H / 2, D / 2, -H / 2 + r);
+  s.lineTo(D / 2, H / 2 - r); s.quadraticCurveTo(D / 2, H / 2, D / 2 - r, H / 2); s.lineTo(-D / 2 + r, H / 2);
+  s.quadraticCurveTo(-D / 2, H / 2, -D / 2, H / 2 - r); s.lineTo(-D / 2, -H / 2 + r); s.quadraticCurveTo(-D / 2, -H / 2, -D / 2 + r, -H / 2);
+  const hole = new THREE.Path();
+  const hz0 = BAY.z0 + b, hz1 = BAY.z1 - b, hy0 = BAY.y0 - BODY.h / 2 + b, hy1 = BAY.y1 - BODY.h / 2 - b;
+  hole.moveTo(hz0, hy0); hole.lineTo(hz0, hy1); hole.lineTo(hz1, hy1); hole.lineTo(hz1, hy0); hole.lineTo(hz0, hy0);
+  s.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(s, { depth: T - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 3, curveSegments: 10 });
+  const side = add(geo, M.alu, -BODY.w / 2 + T - b, bodyCY, BODY.z);
+  side.rotation.y = -Math.PI / 2;
+}
+// bay interior (photo of the real compartment on the back wall)
+{
+  const bayTex = new THREE.TextureLoader().load(BAY_IMG); bayTex.colorSpace = THREE.SRGBColorSpace;
+  const bw = BAY.z1 - BAY.z0, bh = BAY.y1 - BAY.y0;
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.7, emissive: 0xffffff, emissiveMap: bayTex, emissiveIntensity: 0.25 }));
+  wall.rotation.y = -Math.PI / 2;
+  wall.position.set(-BODY.w / 2 + T - 0.012, BODY.y + (BAY.y0 + BAY.y1) / 2, BODY.z + (BAY.z0 + BAY.z1) / 2);
+  unit.add(wall);
+  // dark lining of the opening
+  const lx = -BODY.w / 2 + T / 2 - 0.002, ld = T - 0.006;
+  add(new THREE.BoxGeometry(ld, 0.003, bw), M.cavity, lx, BODY.y + BAY.y1 - 0.0135, BODY.z + (BAY.z0 + BAY.z1) / 2);
+  add(new THREE.BoxGeometry(ld, 0.003, bw), M.cavity, lx, BODY.y + BAY.y0 + 0.0135, BODY.z + (BAY.z0 + BAY.z1) / 2);
+  add(new THREE.BoxGeometry(ld, bh, 0.003), M.cavity, lx, BODY.y + (BAY.y0 + BAY.y1) / 2, BODY.z + BAY.z0 + 0.0135);
+  add(new THREE.BoxGeometry(ld, bh, 0.003), M.cavity, lx, BODY.y + (BAY.y0 + BAY.y1) / 2, BODY.z + BAY.z1 - 0.0135);
+}
+// side screws + panel line
+{
+  const pxm = 1000, Wc = Math.round(BODY.d * pxm), Hc = Math.round(BODY.h * pxm);
+  const toC = (z, yFromTop) => [(z + BODY.d / 2) * pxm, yFromTop * pxm];
+  const leftTex = canvasTex(Wc, Hc, (g) => {
+    g.strokeStyle = 'rgba(70,74,80,0.55)'; g.lineWidth = 2;
+    const [ax, ay] = toC(BAY.z0, 0.035), [bx, by] = toC(BAY.z1, 0.105);
+    g.strokeRect(ax, ay, bx - ax, by - ay);
+    [[0.02, 0.025], [0.31, 0.025], [0.02, 0.33], [0.31, 0.33], [0.02, 0.64], [0.31, 0.64], [0.02, 0.48]].forEach(([z, y]) => { const [x, yy] = toC(z - BODY.d / 2, y); screwDot(g, x, yy, 4); });
+  });
+  decal(BODY.d - 0.02, BODY.h - 0.02, leftTex, -BODY.w / 2 - 0.0008, bodyCY, BODY.z, -Math.PI / 2);
+  const rightTex = canvasTex(Wc, Hc, (g) => { [[0.02, 0.025], [0.31, 0.025], [0.02, 0.33], [0.31, 0.33], [0.02, 0.64], [0.31, 0.64]].forEach(([z, y]) => { const [x, yy] = toC(z - BODY.d / 2, y); screwDot(g, Wc - x, yy, 4); }); });
+  decal(BODY.d - 0.02, BODY.h - 0.02, rightTex, BODY.w / 2 + 0.0008, bodyCY, BODY.z, Math.PI / 2);
+}
+
+// white front panel + print
+add(rbox(BODY.w - 0.002, BODY.h - 0.002, 0.024, 0.018), M.white, 0, bodyCY, BODY.front - 0.011);
+const P = 0.00142; // metres per pixel in the front reference photo
+const fx = (px) => (px - 295) * P;            // photo x  -> model x
+const fy = (py) => BODY.top - (py - 342) * P; // photo y  -> model y
+const frontTex = canvasTex(664, 1364, (g, W, H) => {
+  const cx = (px) => (px - 178) * 2.84, cy = (py) => (py - 342) * 2.84;
+  g.textAlign = 'center';
+  g.fillStyle = '#6f747a'; g.font = '300 68px Inter, "Helvetica Neue", Arial, sans-serif';
+  g.fillText('PRO', cx(296), cy(610) + 24);
+  g.fillStyle = '#1f2124';
+  for (const py of [733, 756]) { g.beginPath(); g.arc(cx(295), cy(py), 8, 0, Math.PI * 2); g.fill(); }
+  // port symbols + labels
+  g.strokeStyle = '#5b6066'; g.lineWidth = 3; g.fillStyle = '#5b6066'; g.font = '500 15px Inter, Arial, sans-serif';
+  const sym = (x, y) => { g.beginPath(); g.ellipse(x, y, 11, 15, 0, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.moveTo(x, y + 15); g.lineTo(x, y + 24); g.stroke(); };
+  sym(cx(238), cy(410)); g.beginPath(); g.arc(cx(249), cy(413), 5, 0, Math.PI * 2); g.fill();
+  g.fillText('EXP', cx(238), cy(431));
+  sym(cx(355), cy(410)); g.beginPath(); g.arc(cx(343), cy(413), 5, 0, Math.PI * 2); g.fill();
+  g.fillText('INSP', cx(355), cy(431));
+});
+decal(BODY.w - 0.006, BODY.h - 0.006, frontTex, 0, bodyCY, BODY.front + 0.0012);
+
+// control membrane strip
+const stripTex = canvasTex(820, 200, (g, W, H) => {
+  g.fillStyle = '#eef0f2'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#9ea4aa'; g.lineWidth = 3; g.lineCap = 'round';
+  for (let i = 0; i < 9; i++) { const x = 60 + i * 64, y = 58; g.beginPath(); g.arc(x, y, 12, 0.3, Math.PI * 1.8); g.stroke(); }
+  g.fillStyle = '#9ea4aa'; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(60 + i * 40, 140, 7, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = '#8f959b'; g.font = '500 30px Inter, Arial, sans-serif'; g.textAlign = 'center';
+  g.fillText('Agile Healthcare', W / 2 - 40, 150);
+});
+const stripW = (392 - 200) * P, stripH = (388 - 355) * P;
+const strip = add(rbox(stripW, stripH, 0.006, 0.006), [M.strip, M.strip, M.strip, M.strip, new THREE.MeshPhysicalMaterial({ map: stripTex, roughness: 0.25, clearcoat: 0.6 }), M.strip], fx(296) - 0.012, fy(371), BODY.front + 0.003);
+// knob
+const knob = new THREE.Group(); knob.position.set(fx(372), fy(370), BODY.front + 0.002); knob.rotation.x = Math.PI / 2; unit.add(knob);
+add(new THREE.CylinderGeometry(0.023, 0.024, 0.026, 48), M.silver, 0, 0.013, 0, knob);
+add(new THREE.CylinderGeometry(0.019, 0.023, 0.004, 48), M.aluLight, 0, 0.028, 0, knob);
+// patient ports
+for (const px of [215, 373]) {
+  const x = fx(px), y = fy(413);
+  add(new THREE.CylinderGeometry(0.0175, 0.0175, 0.012, 40), M.black, x, y, BODY.front + 0.004).rotation.x = Math.PI / 2;
+  add(new THREE.TorusGeometry(0.0155, 0.0025, 10, 40), M.housing, x, y, BODY.front + 0.0105);
+  add(new THREE.CylinderGeometry(0.009, 0.009, 0.013, 24), M.cavity, x, y, BODY.front + 0.0045).rotation.x = Math.PI / 2;
+}
+// front-corner L handles (side bar + wrap onto the front face)
+for (const s of [-1, 1]) {
+  const y = fy(612), hh = 627 - 597;
+  const H = hh * P, out = BODY.w / 2 + 0.03, front = BODY.front + 0.018;
+  const sideLen = BODY.d - 0.03;
+  add(rbox(0.02, H, sideLen, 0.008), M.aluLight, s * out, y, BODY.front - sideLen / 2 + 0.016);
+  const fl = 0.088 + 0.04;
+  add(rbox(fl, H, 0.02, 0.008), M.aluLight, s * (BODY.w / 2 + 0.04 - fl / 2), y, front);
+  add(rbox(0.03, H * 0.7, 0.018, 0.005), M.alu, s * (out - 0.012), y, BODY.z - BODY.d / 2 + 0.03); // rear standoff
+  add(rbox(0.018, H * 0.7, 0.02, 0.005), M.alu, s * (BODY.w / 2 - 0.07), y, BODY.front + 0.006);   // front standoff
+}
+
+// ---------- display ----------
+const SW = (516 - 75) * P, SH = (342 - 75) * P, ST = 0.026;
+const disp = new THREE.Group();
+disp.position.set(0, BODY.top - 0.014, BODY.front + 0.004);
+disp.rotation.x = -0.06;
+unit.add(disp);
+add(rbox(SW, SH, ST, 0.011), M.housing, 0, SH / 2, 0, disp);
+add(rbox(SW * 0.55, SH * 0.5, 0.02, 0.01), M.housing, 0, SH * 0.42, -ST / 2 - 0.006, disp); // rear mount plate
+add(rbox(0.11, 0.06, 0.07, 0.01), M.alu, 0, 0.03, -0.05, disp);                             // mount into unit top
+const monitor = createMonitor();
+const scrTex = new THREE.CanvasTexture(monitor.canvas); scrTex.colorSpace = THREE.SRGBColorSpace; scrTex.anisotropy = 8;
+const screen = new THREE.Mesh(new THREE.PlaneGeometry(SW - 0.004, SH - 0.004),
+  new THREE.MeshStandardMaterial({ map: scrTex, emissive: 0xffffff, emissiveMap: scrTex, emissiveIntensity: 0.75, roughness: 0.12 }));
+screen.position.set(0, SH / 2, ST / 2 + 0.0006); disp.add(screen);
+// top carry handle, mounted behind the screen's top edge
+{
+  const hw = (408 - 182) * P;
+  add(rbox(hw, 0.05, 0.034, 0.012), M.aluLight, 0, SH + 0.006, -ST / 2 - 0.016, disp);
+  add(rbox(hw - 0.004, 0.014, 0.01, 0.004), M.silver, 0, SH + 0.022, -ST / 2 - 0.0, disp);
+}
+
+// ---------- ground shadow ----------
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.ShadowMaterial({ opacity: 0.2 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+// ---------- hotspots ----------
+const spots = [
+  { obj: disp, pos: new THREE.Vector3(-0.05, SH * 0.62, ST / 2 + 0.01), normal: new THREE.Vector3(0, 0, 1), title: 'Capacitive touch screen', text: 'Available in 24 inch and 15 inch.' },
+  { obj: unit, pos: new THREE.Vector3(fx(358), fy(736), BODY.front + 0.02), normal: new THREE.Vector3(0, 0, 1), title: 'Unbreakable glass body', text: 'High grade aluminium construction.' },
+  { obj: unit, pos: new THREE.Vector3(-BODY.w / 2 - 0.02, BODY.y + (BAY.y0 + BAY.y1) / 2, BODY.z + (BAY.z0 + BAY.z1) / 2), normal: new THREE.Vector3(-1, 0, 0), title: 'High precision Proximal Flow Sensor', text: 'Best grade Exhale Flow Sensors for precision ventilation.' },
+  { obj: unit, pos: new THREE.Vector3(BODY.w / 2 + 0.08, fy(612), BODY.front + 0.02), normal: new THREE.Vector3(0.6, 0, 1).normalize(), title: 'Sturdy Grab Handle', text: '' },
+  { obj: unit, pos: new THREE.Vector3(cx, 0.11, cz + 0.04), normal: new THREE.Vector3(0.4, 0, 1).normalize(), title: 'Lockable wheels', text: '' }
+];
+const tip = document.getElementById('vt-tip');
+let spotsOn = true;
+spots.forEach((s) => {
+  const b = document.createElement('button');
+  b.className = 'vt-spot'; b.textContent = '+'; b.setAttribute('aria-label', s.title);
+  const show = () => { tip.innerHTML = `<div class="eb">Feature</div><div class="tt">${s.title}</div>${s.text ? `<div class="td">${s.text}</div>` : ''}`; tip.classList.add('show'); spots.forEach(o => o.active = false); s.active = true; placeTip(); };
+  const hide = () => { tip.classList.remove('show'); s.active = false; };
+  b.addEventListener('mouseenter', show); b.addEventListener('mouseleave', hide);
+  b.addEventListener('focus', show); b.addEventListener('blur', hide);
+  b.addEventListener('click', (e) => { e.stopPropagation(); s.active ? hide() : show(); });
+  host.appendChild(b); s.el = b;
+});
+const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _c = new THREE.Vector3();
+function placeTip() {
+  const s = spots.find(x => x.active); if (!s) return;
+  const r = s.el.getBoundingClientRect(), h = host.getBoundingClientRect();
+  const mx = r.left - h.left + r.width / 2, my = r.top - h.top + r.height / 2;
+  const tw = tip.offsetWidth, th = tip.offsetHeight, gap = 24;
+  const flip = mx + gap + tw > h.width - 12 && mx - gap - tw > 12;
+  const x = flip ? mx - gap - tw : mx + gap;
+  const y = Math.max(12, Math.min(h.height - th - 16, my - th / 2));
+  tip.classList.toggle('flip', flip);
+  tip.style.setProperty('--ay', Math.max(16, Math.min(th - 16, my - y)) + 'px');
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+function updateSpots() {
+  const w = host.clientWidth, h = host.clientHeight;
+  for (const s of spots) {
+    _v.copy(s.pos); s.obj.localToWorld(_v);
+    _n.copy(s.normal).transformDirection(s.obj.matrixWorld);
+    _c.copy(camera.position).sub(_v).normalize();
+    const facing = _n.dot(_c) > 0.2;
+    _v.project(camera);
+    s.el.style.transform = `translate(${(_v.x * 0.5 + 0.5) * w}px, ${(-_v.y * 0.5 + 0.5) * h}px)`;
+    s.el.classList.toggle('hidden', !spotsOn || !facing);
+    if (s.active && (!facing || !spotsOn)) { s.active = false; tip.classList.remove('show'); }
+  }
+  placeTip();
+}
+
+// ---------- view controls ----------
+let resumeTimer = null, anim = null;
+function setAuto(on) { controls.autoRotate = on; }
+controls.addEventListener('start', () => {
+  anim = null;
+  document.getElementById('vt-hint').style.opacity = '0';
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+});
+const VIEWS = { front: [0, 0.02], angle: [-0.55, 0.08], side: [-Math.PI / 2, 0.04], back: [Math.PI, 0.04] };
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+  setAuto(false); clearTimeout(resumeTimer);
+  document.querySelectorAll('[data-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn === b ? 'true' : 'false'));
+  const [az, el] = VIEWS[b.dataset.view];
+  anim = { from: camera.position.clone(), to: viewPosition(az, el), t: 0 };
+}));
+
+// ---------- loop ----------
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = 30;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(host);
+resize();
+const sph = new THREE.Spherical(), sphTo = new THREE.Spherical();
+const clock = new THREE.Clock(); let screenAcc = 0;
+function tick() {
+  const dt = clock.getDelta();
+  screenAcc += dt;
+  if (screenAcc >= 1 / 30) { monitor.update(screenAcc); scrTex.needsUpdate = true; screenAcc = 0; }
+  if (anim) {
+    anim.t = Math.min(1, anim.t + 0.035);
+    const e = 1 - Math.pow(1 - anim.t, 3);
+    sph.setFromVector3(anim.from.clone().sub(TARGET)); sphTo.setFromVector3(anim.to.clone().sub(TARGET));
+    let dt = sphTo.theta - sph.theta; dt = Math.atan2(Math.sin(dt), Math.cos(dt));
+    sph.theta += dt * e; sph.phi += (sphTo.phi - sph.phi) * e; sph.radius += (sphTo.radius - sph.radius) * e;
+    camera.position.setFromSpherical(sph).add(TARGET);
+    if (anim.t >= 1) anim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  updateSpots();
+  requestAnimationFrame(tick);
+}
+document.getElementById('vt-loading').remove();
+tick();
+window.__vt = { camera, controls, setAuto, spots: () => { spotsOn = false; } };
+</script>
+</body>
+</html>

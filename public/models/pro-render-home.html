@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgVa PRO Ventilator – Live Demo</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:transparent;font-family:"Helvetica Neue",Helvetica,Arial,system-ui,sans-serif}
+  .agva{position:relative;width:100%;max-width:1158px;margin:0 auto;aspect-ratio:1158/955;overflow:hidden;outline:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-mask-image:linear-gradient(#000 94%,transparent);mask-image:linear-gradient(#000 94%,transparent)}
+  .stage{position:absolute;left:0;top:0;width:1158px;height:1162px;transform-origin:0 0}
+  .stage img,.stage svg{position:absolute;left:0;top:0;width:1158px;height:1162px;display:block}
+  .stage canvas{position:absolute;left:226px;top:194px;width:642px;height:390px}
+  svg text{font-family:"Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;fill:#f4f4f4}
+  .hit{fill:transparent;cursor:pointer}
+  .tile .hl{fill:rgba(63,217,154,0);stroke:rgba(63,217,154,0);transition:all .15s}
+  .tile:hover .hl{fill:rgba(255,255,255,.04)}
+  .tile.sel .hl{fill:rgba(63,217,154,.13);stroke:rgba(63,217,154,.85)}
+  .key .fx{fill:#000;opacity:0;transition:opacity .25s}
+  .key:hover .fx{opacity:.05}
+  .key.press .fx{opacity:.16;transition:none}
+  .hint{max-width:1158px;margin:6px auto 0;text-align:center;font-size:13px;color:#777;line-height:1.4}
+  body:not(.showhint) .hint{display:none}
+</style>
+</head>
+<body>
+<div class="agva" id="agva" tabindex="0" aria-label="AgVa PRO ventilator interactive demo">
+ <div class="stage" id="stage">
+  <img alt="AgVa PRO ventilator" src="/models/pro-render-home.webp">
+  <canvas id="g"></canvas>
+  <svg viewBox="0 0 1158 1162" id="ov">
+    <!-- header -->
+    <text id="tDate"  x="322" y="166.5" font-size="6.6">--</text>
+    <text id="tClock" x="322" y="178.5" font-size="6.6">00:00:00</text>
+    <text id="tSpo2" x="903" y="183.5" font-size="17" text-anchor="middle">98</text>
+    <text id="tHr"   x="982.5" y="183.5" font-size="17" text-anchor="middle">83</text>
+    <!-- measured -->
+    <g font-size="37.5" font-weight="300" text-anchor="end">
+      <text id="mRR"   x="1012" y="250.5">20</text>
+      <text id="mPEEP" x="1012" y="327.5">2</text>
+      <text id="mPIP"  x="1013" y="404.5">19</text>
+      <text id="mVT"   x="1015" y="482.5">119</text>
+      <text id="mFiO2" x="1012" y="560.5">21</text>
+    </g>
+    <g id="tiles"></g>
+    <!-- LEDs -->
+    <circle id="ledMute" cx="366" cy="804" r="2.6" fill="transparent"/>
+    <circle id="ledNeb"  cx="407.5" cy="804" r="2.6" fill="transparent"/>
+    <circle id="ledLock" cx="676.5" cy="805" r="2.6" fill="transparent"/>
+    <g id="keys"></g>
+    <!-- knob -->
+    <g id="knob" style="cursor:grab">
+      <circle cx="755" cy="809" r="37" class="hit"/>
+      <circle id="knobDot" cx="755" cy="784" r="2.4" fill="#c9c9c9"/>
+      <title>Turn to change the selected setting (drag, scroll, or click left/right)</title>
+    </g>
+  </svg>
+ </div>
+</div>
+<p class="hint">Tap any setting at the bottom of the screen, then turn the knob (drag or scroll). The front-panel keys work too. Simulated waveforms for demonstration only.</p>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('hint') === '1') document.body.classList.add('showhint');
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+
+  /* ---------------- settings (bottom bar) ---------------- */
+  const DEF = {FiO2:21, Ti:1.2, RR:20, Trig:5.0, PEEP:2, PS:3, Slope:10, Pinsp:18};
+  const SPEC = [
+    {k:'FiO2', x:167,   step:1,   min:21,  max:100, dec:0, name:'FiO2'},
+    {k:'Ti',   x:269.5, step:0.1, min:0.3, max:3,   dec:1, name:'Tinsp'},
+    {k:'RR',   x:370.5, step:1,   min:4,   max:60,  dec:0, name:'RR'},
+    {k:'Trig', x:471,   step:0.5, min:0.5, max:20,  dec:1, name:'Trigger Flow'},
+    {k:'PEEP', x:574,   step:1,   min:0,   max:20,  dec:0, name:'PEEP'},
+    {k:'PS',   x:675,   step:1,   min:0,   max:30,  dec:0, name:'Support Pressure'},
+    {k:'Slope',x:774.5, step:5,   min:0,   max:50,  dec:0, name:'Slope'},
+    {k:'Pinsp',x:875.5, step:1,   min:5,   max:50,  dec:0, name:'PINSP'}
+  ];
+  let S = {...DEF}, sel = 'Pinsp', locked = false;
+
+  const tilesG = $('tiles'), tileEls = {};
+  for (const sp of SPEC){
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'tile');
+    g.innerHTML = `<rect class="hl" x="${sp.x-47}" y="589" width="94" height="49" rx="3" stroke-width="1.2"/>
+      <text x="${sp.x}" y="621.5" font-size="21" text-anchor="middle"></text>
+      <rect class="hit" x="${sp.x-50}" y="586" width="100" height="55"><title>${sp.name}</title></rect>`;
+    g.addEventListener('click', () => select(sp.k));
+    g.addEventListener('wheel', e => { e.preventDefault(); select(sp.k); adjust(e.deltaY < 0 ? 1 : -1); }, {passive:false});
+    tilesG.appendChild(g); tileEls[sp.k] = g;
+  }
+  function select(k){ sel = k; for (const sp of SPEC) tileEls[sp.k].classList.toggle('sel', sp.k === k); }
+  function paintTiles(){ for (const sp of SPEC) tileEls[sp.k].querySelector('text').textContent = S[sp.k].toFixed(sp.dec); }
+  function adjust(d){
+    if (locked){ flash('KNOB LOCKED'); return; }
+    const sp = SPEC.find(s => s.k === sel);
+    S[sel] = Math.min(sp.max, Math.max(sp.min, +(S[sel] + d * sp.step).toFixed(2)));
+    if (sel === 'Pinsp' || sel === 'PEEP') S.Pinsp = Math.max(S.Pinsp, S.PEEP + 3);
+    S.Ti = Math.min(S.Ti, +(Math.floor(0.66 * 60 / S.RR * 10) / 10).toFixed(1));
+    paintTiles();
+  }
+  paintTiles();
+
+  /* ---------------- knob ---------------- */
+  const knob = $('knob'), kDot = $('knobDot');
+  let kAngle = 0, drag = null;
+  function spinKnob(d){ kAngle += d * 18; const a = (kAngle - 90) * Math.PI / 180;
+    kDot.setAttribute('cx', 755 + 25 * Math.cos(a)); kDot.setAttribute('cy', 809 + 25 * Math.sin(a)); }
+  function toSvg(e){ const r = $('ov').getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 1158, (e.clientY - r.top) / r.height * 1162]; }
+  knob.addEventListener('pointerdown', e => { e.preventDefault(); knob.setPointerCapture(e.pointerId);
+    const [x, y] = toSvg(e); drag = {a: Math.atan2(y - 809, x - 755), acc: 0, moved: 0, x}; knob.style.cursor = 'grabbing'; });
+  knob.addEventListener('pointermove', e => { if (!drag) return; const [x, y] = toSvg(e);
+    const a = Math.atan2(y - 809, x - 755); let da = a - drag.a; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+    drag.a = a; drag.acc += da * 180 / Math.PI; drag.moved += Math.abs(da);
+    while (drag.acc >= 18){ drag.acc -= 18; adjust(1); spinKnob(1); }
+    while (drag.acc <= -18){ drag.acc += 18; adjust(-1); spinKnob(-1); } });
+  const endDrag = e => { if (!drag) return; if (drag.moved < 0.15){ const d = drag.x < 755 ? -1 : 1; adjust(d); spinKnob(d); }
+    drag = null; knob.style.cursor = 'grab'; };
+  knob.addEventListener('pointerup', endDrag); knob.addEventListener('pointercancel', () => { drag = null; });
+  knob.addEventListener('wheel', e => { e.preventDefault(); const d = e.deltaY < 0 ? 1 : -1; adjust(d); spinKnob(d); }, {passive:false});
+  $('agva').addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight'){ e.preventDefault(); adjust(1); spinKnob(1); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowLeft'){ e.preventDefault(); adjust(-1); spinKnob(-1); }
+  });
+
+  /* ---------------- front-panel keys ---------------- */
+  let muted = false, neb = false, o2Until = 0, holdInsp = false, holdExp = false, manual = false;
+  const KEYS = [
+    {x:366,   t:'Alarm mute', f(){ muted = !muted; led('ledMute', muted ? '#f3b33d' : null); flash(muted ? 'ALARM AUDIO PAUSED' : 'ALARM AUDIO ON'); }},
+    {x:407.5, t:'Nebulizer',  f(){ neb = !neb; led('ledNeb', neb ? '#3fd99a' : null); flash(neb ? 'NEBULIZER ON' : 'NEBULIZER OFF'); }},
+    {x:452,   t:'100% O2 for 30 s', f(){ o2Until = performance.now() + 30000; flash('100% O2 – 30 s'); }},
+    {x:497,   t:'Inspiratory hold', f(){ holdInsp = true; flash('INSP HOLD'); }},
+    {x:542,   t:'Expiratory hold',  f(){ holdExp = true; flash('EXP HOLD'); }},
+    {x:587,   t:'Manual breath',    f(){ manual = true; flash('MANUAL BREATH'); }},
+    {x:631,   t:'Home – reset settings', f(){ S = {...DEF}; paintTiles(); flash('SETTINGS RESET'); }},
+    {x:676.5, t:'Lock knob', f(){ locked = !locked; led('ledLock', locked ? '#3fd99a' : null); flash(locked ? 'KNOB LOCKED' : 'KNOB UNLOCKED'); }}
+  ];
+  for (const k of KEYS){
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'key');
+    g.innerHTML = `<rect class="fx" x="${k.x-21}" y="777" width="42" height="25" rx="3"/><rect class="hit" x="${k.x-22}" y="774" width="44" height="36"><title>${k.t}</title></rect>`;
+    g.addEventListener('click', () => { k.f(); g.classList.add('press'); setTimeout(() => g.classList.remove('press'), 140); });
+    $('keys').appendChild(g);
+  }
+  function led(id, c){ $(id).setAttribute('fill', c || 'transparent'); }
+  let msg = '', msgT = 0;
+  function flash(m){ msg = m; msgT = performance.now(); }
+
+  /* ---------------- lung model (PC-SIMV, single compartment, breath-to-breath variability) ---------------- */
+  const C = 0.0075, R = 20;                  // L/cmH2O, cmH2O/L/s
+  const W = 21, N = 1300, GAP = 30;
+  const buf = {P: new Float32Array(N).fill(NaN), V: new Float32Array(N).fill(NaN), F: new Float32Array(N).fill(NaN)};
+  let t = 0, V = 0, phase = 'exp', pStart = 0, bStart = 0, A = null, lastIdx = -1;
+  let paw = 0, flow = 0, loopCur = [], loopPrev = [], k2 = 0, kind = 'mand';
+  let fio2Meas = 21, curPip = 0, curVmax = 0, lastPIP = 19, lastVTe = 119, lastPEEP = 2, dispPIP = 19, dispRR = 20, breathTimes = [];
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pad = n => String(n).padStart(2, '0');
+
+  function go(p){ phase = p; pStart = t; }
+  function finishPrev(){                       // close the breath that just ended
+    if (t > 0.5 && kind === 'mand'){
+      const j = () => { const r = Math.random(); return r < 0.2 ? -1 : r > 0.8 ? 1 : 0; };   // display jitter: -1 / 0 / +1
+      lastVTe = Math.round(Math.max(0, (curVmax - V) * 1000)) + j();
+      lastPEEP = Math.round(A.PEEP) + (Math.random() < 0.3 ? 1 : 0);
+      dispPIP = Math.round(lastPIP) + j();
+      dispRR = A.RR + j();
+    }
+    breathTimes.push(t); while (breathTimes.length > 2 && t - breathTimes[0] > 60) breathTimes.shift();
+  }
+  function startMand(){
+    finishPrev();
+    A = {...S}; A.period = 60 / A.RR; A.Ti = Math.min(A.Ti, 0.66 * A.period);
+    A.Cf = C; A.Rf = R;
+    A.over = 1.0; A.peepOff = 0;
+    const expT = A.period - A.Ti;
+    A.spontAt = (A.PS > 0 && Math.random() < 0 && expT > 1.6) ? A.Ti + expT * rnd(0.4, 0.55) : Infinity;
+    bStart = t; kind = 'mand'; curPip = 0; curVmax = V;
+    loopPrev = loopCur; loopCur = [];
+    go('insp');
+  }
+  function startSpont(){ finishPrev(); kind = 'spont'; curPip = 0; curVmax = V; A.sTi = Math.max(0.5, A.Ti * 0.6); go('sinsp'); }
+
+  function step(dt){
+    t += dt;
+    const tp = t - pStart, Pel = V / A.Cf, drive = Math.max(0, A.Pinsp - A.PEEP);
+    if (phase === 'insp'){
+      const rise = Math.max(0.03, A.Slope / 100 * A.Ti);
+      let pset = drive * Math.min(1, tp / rise);
+      if (tp > rise) pset += A.over * Math.exp(-(tp - rise) / 0.07);
+      flow = (pset - Pel) / A.Rf; paw = A.PEEP + pset;
+      if (tp >= A.Ti){ lastPIP = curPip; if (holdInsp){ holdInsp = false; go('ihold'); } else go('exp'); }
+    } else if (phase === 'ihold'){
+      flow = 0; paw = A.PEEP + Pel - 0.6 * (1 - Math.exp(-tp / 0.15));
+      if (tp >= 2.5) go('exp');
+    } else if (phase === 'strig'){            // patient effort until flow reaches Trigger Flow
+      const pmus = 22 * tp;
+      paw = A.PEEP - 0.35 * pmus; flow = (0.8 * pmus - Pel) / A.Rf;
+      if (flow * 60 >= A.Trig) startSpont();
+      else if (tp > 0.45) go('exp');            // effort too weak to trigger
+    } else if (phase === 'sinsp'){            // pressure-supported spontaneous breath
+      const pset = A.PS * Math.min(1, tp / Math.max(0.03, A.Slope / 100 * A.sTi));
+      const pmus = 4 * Math.sin(Math.PI * Math.min(1, tp / A.sTi));
+      flow = (pset + pmus - Pel) / A.Rf; paw = A.PEEP + pset;
+      if (tp >= A.sTi) go('exp');
+    } else if (phase === 'exp'){
+      flow = -Pel / A.Rf; paw = A.PEEP + A.peepOff * Math.min(1, tp / 0.4);
+      const tb = t - bStart;
+      if (manual && tp > 0.3){ manual = false; startMand(); return; }
+      if (tb >= A.spontAt){ A.spontAt = Infinity; go('strig'); }
+      else if (tb >= A.period){ if (holdExp){ holdExp = false; go('ehold'); } else startMand(); }
+    } else if (phase === 'ehold'){
+      flow = 0; paw = A.PEEP + A.peepOff + Pel;
+      if (tp >= 2.5) startMand();
+    }
+    paw += 0.12 * Math.sin(t * 37) * Math.sin(t * 5.3);   // sensor ripple
+    V = Math.max(0, V + flow * dt);
+    if (paw > curPip) curPip = paw;
+    if (V > curVmax) curVmax = V;
+    if ((k2++ & 1) === 0) loopCur.push(V * 1000, paw);
+    write(paw, V * 1000, flow * 60);
+  }
+
+  // live readouts, refreshed ~8x per second
+  let lastUi = 0;
+  function liveValues(now){
+    if (now - lastUi < 120) return; lastUi = now;
+    setT('mPIP', dispPIP); setT('mVT', lastVTe); setT('mPEEP', lastPEEP); setT('mRR', dispRR);
+  }
+  function write(p, v, f){
+    const idx = Math.floor(((t % W) / W) * N);
+    if (lastIdx >= 0 && idx !== lastIdx){ let i = (lastIdx + 1) % N, g = 0;
+      while (i !== idx && g++ < N){ buf.P[i] = p; buf.V[i] = v; buf.F[i] = f; i = (i + 1) % N; } }
+    buf.P[idx] = p; buf.V[idx] = v; buf.F[idx] = f;
+    if (idx !== lastIdx){ for (let k = 1; k <= GAP; k++){ const j = (idx + k) % N; buf.P[j] = buf.V[j] = buf.F[j] = NaN; } lastIdx = idx; }
+  }
+  function setT(id, v){ const e = $(id); const s = String(v); if (e.textContent !== s) e.textContent = s; }
+
+  /* ---------------- drawing (image coordinates) ---------------- */
+  const cv = $('g'), ctx = cv.getContext('2d');
+  let scale = 1;
+  const PLOTS = {
+    P: {x0:244, x1:860, yT:201.5, yB:283.5, lo:0,    hi:60,  ticks:[0,30,60], title:'Pressure (cmH₂O)', tx:858, ty:205,   xl:290},
+    V: {x0:244, x1:860, yT:303.5, yB:386,   lo:0,    hi:600, ticks:[0,100,200,300,400,500,600], title:'Volume (ml)', tx:858, ty:307, xl:392.5, fill:true},
+    F: {x0:244, x1:540, yT:406.5, yB:567.5, lo:-100, hi:100, ticks:[-100,-50,0,50,100], title:'Flow (l/min)', tx:538, ty:410, xl:574}
+  };
+  const LOOP = {x0:565, x1:856, yT:419.5, yB:567.5, xmax:600, ymax:54};
+
+  function fit(){
+    const wrap = $('agva'); scale = wrap.clientWidth / 1158;
+    $('stage').style.transform = `scale(${scale})`;
+    const k = scale * Math.min(window.devicePixelRatio || 1, 3);
+    cv.width = Math.round(642 * k); cv.height = Math.round(390 * k);
+  }
+  new ResizeObserver(fit).observe($('agva'));
+
+  function axes(p, xTicks){
+    ctx.fillStyle = '#8c8c8c'; ctx.font = '5.4px "Helvetica Neue",Helvetica,Arial,sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    const Y = v => p.yB - (v - p.lo) / (p.hi - p.lo) * (p.yB - p.yT);
+    for (const tv of p.ticks) ctx.fillText(tv, p.x0 - 4, Y(tv));
+    ctx.strokeStyle = 'rgba(255,255,255,.38)'; ctx.lineWidth = .6;
+    ctx.beginPath(); ctx.moveTo(p.x0 - .5, p.yT - 2); ctx.lineTo(p.x0 - .5, p.yB); ctx.lineTo(p.x1, p.yB); ctx.stroke();
+    if (p.lo < 0){ ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.beginPath(); ctx.moveTo(p.x0, Y(0)); ctx.lineTo(p.x1, Y(0)); ctx.stroke(); }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let i = 0; i < xTicks.length; i++) ctx.fillText(xTicks[i], p.x0 + i / (xTicks.length - 1) * (p.x1 - p.x0), p.xl - 2.5);
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#7a7a7a';
+    ctx.fillText(p.title, p.tx, p.ty);
+    return Y;
+  }
+  const secTicks = [0,3,6,9,12,15,18,21];
+
+  function wave(p, a){
+    const Y = axes(p, secTicks);
+    const X = i => p.x0 + i / (N - 1) * (p.x1 - p.x0);
+    ctx.save(); ctx.beginPath(); ctx.rect(p.x0, p.yT - 3, p.x1 - p.x0, p.yB - p.yT + 3); ctx.clip();
+    ctx.strokeStyle = '#f2f2f2'; ctx.fillStyle = '#f2f2f2'; ctx.lineWidth = 1.05; ctx.lineJoin = 'round';
+    const base = Y(Math.max(p.lo, 0));
+    let i = 0;
+    while (i < N){
+      while (i < N && Number.isNaN(a[i])) i++;
+      if (i >= N) break;
+      const s = i; ctx.beginPath(); ctx.moveTo(X(i), Y(a[i]));
+      while (i < N && !Number.isNaN(a[i])){ ctx.lineTo(X(i), Y(a[i])); i++; }
+      ctx.stroke();
+      if (p.fill){ ctx.lineTo(X(i - 1), base); ctx.lineTo(X(s), base); ctx.closePath(); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+  function loop(){
+    const L = LOOP;
+    ctx.fillStyle = '#8c8c8c'; ctx.font = '5.4px "Helvetica Neue",Helvetica,Arial,sans-serif';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (let v = 0; v <= 54; v += 9) ctx.fillText(v, L.x0 - 7, L.yB - v / 54 * (L.yB - L.yT));
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    for (let v = 0; v <= 600; v += 60) ctx.fillText(v, L.x0 + v / 600 * (L.x1 - L.x0), 571.5);
+    ctx.strokeStyle = 'rgba(255,255,255,.38)'; ctx.lineWidth = .6;
+    ctx.beginPath(); ctx.moveTo(561.5, L.yT - 2); ctx.lineTo(561.5, L.yB); ctx.lineTo(L.x1, L.yB); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#7a7a7a';
+    ctx.fillText('Pressure (cmH₂O) / Volume (ml)', 860, 410);
+    const X = v => L.x0 + Math.min(v, 600) / 600 * (L.x1 - L.x0), Y = p => L.yB - Math.max(0, Math.min(p, 54)) / 54 * (L.yB - L.yT);
+    const path = (pts, al) => { if (pts.length < 4) return; ctx.strokeStyle = `rgba(242,242,242,${al})`; ctx.lineWidth = 1.05;
+      ctx.beginPath(); ctx.moveTo(X(pts[0]), Y(pts[1])); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(X(pts[i]), Y(pts[i + 1])); ctx.stroke(); };
+    path(loopPrev, .35); path(loopCur, 1);
+  }
+  function render(now){
+    const k = cv.width / 642;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(k, 0, 0, k, -226 * k, -194 * k);
+    liveValues(now);
+    wave(PLOTS.P, buf.P); wave(PLOTS.V, buf.V); wave(PLOTS.F, buf.F); loop();
+    const age = now - msgT;
+    const status = [];
+    if (o2Until > now) status.push(`100% O2  ${Math.ceil((o2Until - now) / 1000)} s`);
+    if (phase === 'ihold' || phase === 'ehold') status.push(phase === 'ihold' ? 'INSPIRATORY HOLD' : 'EXPIRATORY HOLD');
+    else if (msg && age < 1800) status.push(msg);
+    if (status.length){
+      ctx.font = '600 7px "Helvetica Neue",Helvetica,Arial,sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const txt = status.join('   •   '), w = ctx.measureText(txt).width + 12;
+      ctx.fillStyle = 'rgba(30,90,65,.95)'; ctx.fillRect(254, 199, w, 12);
+      ctx.fillStyle = '#fff'; ctx.fillText(txt, 260, 205.5);
+    }
+  }
+
+  /* ---------------- loop ---------------- */
+  let last = performance.now(), visible = true;
+  new IntersectionObserver(e => { visible = e[0].isIntersecting; }).observe($('agva'));
+  function tick(now){
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (visible && !document.hidden){
+      let acc = dt; while (acc > 1e-6){ step(Math.min(0.004, acc)); acc -= 0.004; }
+      render(now);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // header + vitals + measured FiO2
+  const d = new Date(); setT('tDate', `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`);
+  const t0 = Date.now() - 231000;
+  setInterval(() => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    setT('tClock', `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`);
+    const target = o2Until > performance.now() ? 100 : S.FiO2;
+    fio2Meas += (target - fio2Meas) * 0.35; setT('mFiO2', Math.round(fio2Meas));
+    const base = 97 + (fio2Meas >= 30 ? 1 : 0) + (fio2Meas >= 60 ? 1 : 0);
+    setT('tSpo2', Math.min(100, base + (Math.random() < .25 ? (Math.random() < .5 ? -1 : 1) : 0)));
+    setT('tHr', Math.round(83 + 2.5 * Math.sin(s / 9) + (Math.random() * 2 - 1)));
+  }, 1000);
+
+  select(sel); fit(); startMand();
+  // pre-fill so the screen is full of waveform on first view
+  for (let i = 0; i < W / 0.004 * 0.97; i++) step(0.004);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

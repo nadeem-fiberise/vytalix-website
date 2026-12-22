@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D&amp;D Healthcare Suction Pump · Interactive 3D view</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  body { font-family: Avenir, "Avenir Next", system-ui, -apple-system, "Segoe UI", sans-serif; color: #0B2545; }
+  #viewer { position: relative; background: transparent; width: 100%; height: 100%; min-height: 420px; overflow: hidden; touch-action: none; }
+  #viewer canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+  #viewer canvas:active { cursor: grabbing; }
+  .vt-title { display: none; }
+  .vt-hint { position: absolute; left: 16px; top: 16px; z-index: 4; padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,0.92); border: 1px solid #eadde2; color: #80344e; font-size: 12px; font-weight: 600; letter-spacing: .04em; white-space: nowrap; pointer-events: none; box-shadow: 0 8px 24px -12px rgba(128,52,78,.35); }
+  .vt-bar { position: absolute; left: 16px; top: 50%; z-index: 4; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; padding: 6px; background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); border: 1px solid #eadde2; border-radius: 18px; box-shadow: 0 8px 24px -12px rgba(128,52,78,.28); }
+  .vt-bar button { font: inherit; font-size: 13px; font-weight: 600; color: #0B2545; background: transparent; border: 0; border-radius: 12px; padding: 0 14px; height: 36px; min-width: 88px; cursor: pointer; white-space: nowrap; }
+  .vt-bar button:hover { background: #f6eef2; }
+  .vt-bar button[aria-pressed="true"] { background: #0B2545; color: #fff; }
+  .vt-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #52677D; }
+  @media (max-width: 560px) { .vt-hint { font-size: 11px; top: 12px; left: 12px; } .vt-bar { left: 12px; } .vt-bar button { min-width: 76px; padding: 0 10px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="viewer" aria-label="Interactive 3D model of the D&amp;D Healthcare suction pump">
+  <div class="vt-loading" id="vt-loading">Loading 3D view…</div>
+  <div class="vt-title"><b>Suction Pump</b><span>D&amp;D Healthcare · dual 2,000 ml jars</span></div>
+  <div class="vt-hint" id="vt-hint">Drag to rotate</div>
+  <div class="vt-bar" role="toolbar" aria-label="View controls">
+    <button data-view="front" aria-pressed="true">Front</button>
+    <button data-view="angle">3/4</button>
+    <button data-view="side">Side</button>
+    <button data-view="back">Back</button>
+    <button id="vt-pump" aria-pressed="true">Suction on</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const host = document.getElementById('viewer');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.VSMShadowMap;
+host.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
+controls.enableZoom = false;
+host.addEventListener('wheel', (event) => {
+  if (window.parent === window) return;
+  window.parent.scrollBy({ top: event.deltaY, left: 0, behavior: "instant" });
+}, { passive: true });
+controls.minDistance = 0.7; controls.maxDistance = 5;
+controls.minPolarAngle = 0.25; controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.autoRotate = false;
+const TARGET = new THREE.Vector3(0, 0.52, 0);
+controls.target.copy(TARGET);
+const VIEW_R = 3.2;
+function viewPosition(az, el, r = VIEW_R) {
+  return new THREE.Vector3(Math.sin(az) * Math.cos(el) * r, TARGET.y + Math.sin(el) * r, Math.cos(az) * Math.cos(el) * r);
+}
+camera.position.copy(viewPosition(0, 0.06));
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd5dde3, 0.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.45);
+key.position.set(1.0, 4, 1.8); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 0.5, far: 10 });
+key.shadow.radius = 10; key.shadow.blurSamples = 20; key.shadow.bias = -0.0004;
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xffffff, 0.45); fill.position.set(-3, 2, 3); scene.add(fill);
+const frontL = new THREE.DirectionalLight(0xffffff, 0.35); frontL.position.set(0.5, 1.2, 3); scene.add(frontL);
+const rim = new THREE.DirectionalLight(0xe6f0ff, 0.5); rim.position.set(-2, 3, -3); scene.add(rim);
+
+// ---------- helpers ----------
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+// brushed-aluminium texture
+const brushed = canvasTex(512, 512, (g, W, H) => {
+  g.fillStyle = '#e4e6e8'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 2600; i++) { const y = Math.random() * H, a = Math.random() * 0.025; g.fillStyle = Math.random() < 0.5 ? `rgba(255,255,255,${a})` : `rgba(90,95,100,${a})`; g.fillRect(0, y, W, 1); }
+});
+brushed.wrapS = brushed.wrapT = THREE.RepeatWrapping;
+
+const M = {
+  white: new THREE.MeshPhysicalMaterial({ color: 0xf5f6f7, roughness: 0.3, clearcoat: 0.4, clearcoatRoughness: 0.3 }),
+  alu: new THREE.MeshStandardMaterial({ color: 0xe9ebed, map: brushed, roughness: 0.36, metalness: 0.3 }),
+  aluPlain: new THREE.MeshStandardMaterial({ color: 0xdfe2e5, roughness: 0.3, metalness: 0.35 }),
+  base: new THREE.MeshPhysicalMaterial({ color: 0xf1f2f3, roughness: 0.32, clearcoat: 0.3 }),
+  lid: new THREE.MeshStandardMaterial({ color: 0xcfd2d5, roughness: 0.45 }),
+  greyPart: new THREE.MeshStandardMaterial({ color: 0x8e9397, roughness: 0.45, metalness: 0.1 }),
+  clip: new THREE.MeshStandardMaterial({ color: 0x3b3e43, roughness: 0.5 }),
+  black: new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.6 }),
+  screw: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.4 }),
+  tyre: new THREE.MeshStandardMaterial({ color: 0x77797d, roughness: 0.75 }),
+  hub: new THREE.MeshPhysicalMaterial({ color: 0xf0f1f2, roughness: 0.35, clearcoat: 0.3 }),
+  tube: new THREE.MeshPhysicalMaterial({ color: 0xf2f5f6, roughness: 0.15, transparent: true, opacity: 0.5, depthWrite: false }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0xf2f6f8, roughness: 0.06, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false, clearcoat: 1 }),
+  liquid: new THREE.MeshPhysicalMaterial({ color: 0x5fb3d9, roughness: 0.08, transparent: true, opacity: 0.6, depthWrite: false, clearcoat: 1 }),
+  surface: new THREE.MeshPhysicalMaterial({ color: 0x8fd0ec, roughness: 0.05, transparent: true, opacity: 0.8, depthWrite: false, clearcoat: 1 })
+};
+
+const unit = new THREE.Group(); scene.add(unit);
+function add(geo, mat, x, y, z, parent = unit) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+}
+const rbox = (w, h, d, r = 0.01) => new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
+function roundRect(w, h, r) {
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2 + r, -h / 2); s.lineTo(w / 2 - r, -h / 2); s.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r);
+  s.lineTo(w / 2, h / 2 - r); s.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2); s.lineTo(-w / 2 + r, h / 2);
+  s.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r); s.lineTo(-w / 2, -h / 2 + r); s.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2);
+  return s;
+}
+const screwAt = (x, y, z, axis) => { const s = add(new THREE.CylinderGeometry(0.0035, 0.0035, 0.002, 16), M.screw, x, y, z); if (axis === 'x') s.rotation.z = Math.PI / 2; else if (axis === 'z') s.rotation.x = Math.PI / 2; return s; };
+
+// ---------- dimensions (metres), measured from the front and side photos ----------
+const S = 0.12 / 96;                       // front photo: a 2,000 ml jar is ~96 px wide
+const FLOOR = 852, CX = 239;
+const fx = (x) => (x - CX) * S, fy = (y) => (FLOOR - y) * S;
+const HEAD = { w: 0.4325, h: 0.266, d: 0.333, y0: fy(275) };
+HEAD.y1 = HEAD.y0 + HEAD.h; HEAD.cy = (HEAD.y0 + HEAD.y1) / 2; HEAD.front = HEAD.d / 2;
+const COL = { w: 0.145, d: 0.086, z: 0.03, y0: 0.158 };
+const JAR = { x: 0.161, z: 0.03, y0: fy(668), h: 0.212, r: 0.060, rb: 0.0585, lidH: 0.03, lidR: 0.0645 };
+
+// ---------- head: brushed aluminium shell ----------
+add(rbox(HEAD.w, HEAD.h, HEAD.d, 0.03), M.alu, 0, HEAD.cy, 0);
+// side screws and back screws
+for (const s of [-1, 1]) for (const z of [0.1325, -0.1315]) for (const y of [HEAD.y1 - 0.058, HEAD.y1 - 0.118, HEAD.y1 - 0.215]) screwAt(s * (HEAD.w / 2 + 0.0006), y, z, 'x');
+for (const x of [-0.17, 0.17]) for (const y of [HEAD.y1 - 0.04, HEAD.y0 + 0.04]) screwAt(x, y, -HEAD.d / 2 - 0.0006, 'z');
+// flat side bars on standoffs
+for (const s of [-1, 1]) {
+  const off = 0.026, t = 0.009, L = 0.30, H = 0.044, y = fy(185), z = 0.0;
+  add(rbox(t, H, L, 0.0035), M.aluPlain, s * (HEAD.w / 2 + off + t / 2), y, z);
+  for (const dz of [-0.11, 0.11]) {
+    add(new THREE.CylinderGeometry(0.008, 0.008, off, 20), M.aluPlain, s * (HEAD.w / 2 + off / 2), y, z + dz).rotation.z = Math.PI / 2;
+    const sc = add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.0015, 24), M.white, s * (HEAD.w / 2 + off + t + 0.0004), y, z + dz); sc.rotation.z = Math.PI / 2;
+    const dot = add(new THREE.CylinderGeometry(0.0018, 0.0018, 0.0018, 12), M.screw, s * (HEAD.w / 2 + off + t + 0.0008), y, z + dz); dot.rotation.z = Math.PI / 2;
+  }
+}
+// antenna on the back
+{
+  add(rbox(0.024, 0.026, 0.02, 0.004), M.black, -0.04, HEAD.y1 - 0.02, -HEAD.d / 2 - 0.008);
+  const a = new THREE.Group(); a.position.set(-0.04, HEAD.y1 - 0.01, -HEAD.d / 2 - 0.01); a.rotation.z = 0.55; unit.add(a);
+  add(new THREE.CylinderGeometry(0.0065, 0.0075, 0.095, 16), M.black, 0, 0.0475, 0, a);
+  add(new THREE.SphereGeometry(0.0065, 16, 8), M.black, 0, 0.095, 0, a);
+}
+// tube fittings under the head (near the back)
+const TUBE_TOP = [{ x: fx(132), z: -0.096 }, { x: fx(330), z: -0.096 }];
+for (const t of TUBE_TOP) add(new THREE.CylinderGeometry(0.008, 0.008, 0.016, 20), M.aluPlain, t.x, HEAD.y0 - 0.006, t.z);
+
+// ---------- head: white front panel with the real artwork ----------
+const PANEL = { w: HEAD.w - 0.004, h: HEAD.h - 0.004, r: 0.026, t: 0.008 };
+{
+  const shape = roundRect(PANEL.w - 0.004, PANEL.h - 0.004, PANEL.r - 0.002);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: PANEL.t - 0.004, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 3, curveSegments: 16 });
+  add(geo, [M.white, new THREE.MeshStandardMaterial({ color: 0x9a9fa4, roughness: 0.4 })], 0, HEAD.cy, HEAD.front - 0.004 + 0.002);
+}
+const PF = HEAD.front - 0.002 + PANEL.t;   // front face z of the panel
+// panel coordinates: front-photo px -> metres on the panel
+const px = (x) => (x - 239) * S, py = (y) => HEAD.cy - (y - 168.5) * S;
+const panelTex = canvasTex(2160, 1328, (g, W, H) => {
+  const k = W / 346, X = (x) => (x - 66) * k, Y = (y) => (y - 62) * k * (H / W) / (213 / 346);
+  const F = (pxSize, w = 500) => `${Math.max(w, 600)} ${Math.round(pxSize * k * 1.3)}px Inter, "Helvetica Neue", Arial, sans-serif`;
+  g.fillStyle = '#f4f5f6'; g.fillRect(0, 0, W, H);
+  g.textBaseline = 'middle';
+  // brand
+  g.textAlign = 'right'; g.font = F(4.4, 600);
+  const brand = 'HEALTHCARE'; g.fillStyle = '#8b9096'; g.fillText(brand, X(386), Y(109.5));
+  const bw = g.measureText(brand + ' ').width; g.fillStyle = '#c0567f'; g.font = F(4.4, 700); g.fillText('D&D', X(386) - bw, Y(109.5));
+  // vacuum scale above the display (0 / 250 / 600 / 750 mmHg)
+  const L0 = 135, L1 = 201, sx = (f) => X(L0 + f * (L1 - L0));
+  const bar = (f0, f1, c) => { g.fillStyle = c; g.fillRect(sx(f0), Y(138.6), sx(f1) - sx(f0), 1.2 * k); };
+  bar(0.04, 0.33, '#3a7fd0'); bar(0.35, 0.72, '#45a95a'); bar(0.72, 0.79, '#e5c33c'); bar(0.79, 0.97, '#d8433d');
+  g.font = F(2.9, 500); g.textAlign = 'center'; g.fillStyle = '#16181b';
+  g.fillText('0', sx(0.04), Y(135)); g.fillText('250', sx(0.33), Y(135));
+  g.fillStyle = '#d8433d'; g.fillText('600', sx(0.78), Y(135));
+  g.fillStyle = '#16181b'; g.textAlign = 'left'; g.fillText('750 mmHg', sx(0.92), Y(135));
+  // side labels of the display
+  g.font = F(3.3, 600); g.fillStyle = '#26292d';
+  g.textAlign = 'right'; g.fillText('VACUUM', X(132), Y(158)); g.fillText('PRESSURE', X(132), Y(163));
+  g.textAlign = 'left'; g.fillText('SUCTION', X(204), Y(158)); g.fillText('FLOW', X(204), Y(163));
+  // knob scale arc (three grey segments) + label
+  const kx = X(354), ky = Y(165), kr = 18.3 * k;
+  g.strokeStyle = '#8f959b'; g.lineWidth = 1.9 * k; g.lineCap = 'butt';
+  for (const [a0, a1] of [[200, 248], [252, 300], [304, 352]]) { g.beginPath(); g.arc(kx, ky, kr, a0 * Math.PI / 180, a1 * Math.PI / 180); g.stroke(); }
+  g.fillStyle = '#5b6066'; g.beginPath(); g.arc(kx - kr * 0.94, ky + kr * 0.45, 0.45 * k, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(kx + kr * 1.02, ky + kr * 0.1, 0.45 * k, 0, Math.PI * 2); g.fill();
+  g.font = F(3.3, 600); g.fillStyle = '#26292d'; g.textAlign = 'center';
+  g.fillText('VACUUM', kx, Y(181)); g.fillText('PRESSURE', kx, Y(186));
+  // button panel outline
+  const r = (x, y, w, h, rad) => { g.beginPath(); g.roundRect(x, y, w, h, rad); };
+  g.strokeStyle = '#a4a9ae'; g.lineWidth = 0.4 * k; r(X(100), Y(213), X(375) - X(100), Y(247) - Y(213), 4 * k); g.stroke();
+  // indicator LEDs + labels
+  const leds = [['FOOT SWITCH', 306.5, false], ['PAUSE', 321.5, true], ['SPEED', 336.5, true], ['POWER', 351.5, false]];
+  for (const [t, x, on] of leds) {
+    g.fillStyle = on ? '#ffffff' : '#3c3f44'; g.beginPath(); g.arc(X(x), Y(219), 0.75 * k, 0, Math.PI * 2); g.fill();
+    if (on) { g.strokeStyle = '#c8ccd0'; g.lineWidth = 0.2 * k; g.stroke(); }
+    g.fillStyle = '#4b5056'; g.font = F(1.9, 600); g.textAlign = 'center'; g.fillText(t, X(x), Y(222.5));
+  }
+  // button labels
+  g.font = F(2.7, 600); g.fillStyle = '#26292d';
+  g.fillText('START/FOOT', X(133.7), Y(241)); g.fillText('UNIT', X(183.7), Y(241)); g.fillText('SPEED', X(291), Y(241)); g.fillText('POWER SAVE', X(341), Y(241));
+  // button LEDs
+  g.fillStyle = '#ffffff'; g.beginPath(); g.arc(X(123.5), Y(233.5), 0.8 * k, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#d5d8db'; g.lineWidth = 0.2 * k; g.stroke();
+  g.fillStyle = '#55595f'; g.beginPath(); g.arc(X(351.5), Y(233.5), 0.6 * k, 0, Math.PI * 2); g.fill();
+  // model name
+  g.font = F(2.8, 500); g.fillStyle = '#7c8187'; g.fillText('ROVAC', X(237), Y(261));
+  // display window frame
+  g.fillStyle = '#7d8a95'; r(X(134.5), Y(142.5), X(201.5) - X(134.5), Y(183.5) - Y(142.5), 1.4 * k); g.fill();
+});
+{
+  const geo = new THREE.PlaneGeometry(HEAD.w - 0.03, HEAD.h - 0.03);
+  const m = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ map: panelTex, roughness: 0.3, clearcoat: 0.4, clearcoatRoughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2 }));
+  // map the texture so it lines up with the full panel (texture covers the full front)
+  const uv = geo.attributes.uv, pos = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / (346 * S) + 0.5, pos.getY(i) / (213 * S) + 0.5);
+  m.position.set(fx(239), py(168.5), PF + 0.0003); m.receiveShadow = true; unit.add(m);
+}
+// physical buttons
+const btn = (x, y, w, h) => add(rbox(w, h, 0.003, 0.0016), new THREE.MeshPhysicalMaterial({ color: 0xf7f8f9, roughness: 0.25, clearcoat: 0.6 }), px(x), py(y), PF + 0.0012);
+for (const x of [133.7, 183.7, 291, 341]) {
+  btn(x, 233.5, 8.6 * S, 8.6 * S);
+  const o = add(new THREE.TorusGeometry(6.0 * S, 0.00035, 6, 4, Math.PI * 2), new THREE.MeshStandardMaterial({ color: 0x7d8288 }), px(x), py(233.5), PF + 0.0028); o.rotation.z = Math.PI / 4; o.scale.set(1.0, 1.0, 1);
+}
+{
+  btn(236, 233.5, 14 * S, 8 * S);
+  const playTex = canvasTex(256, 146, (g, W, H) => { g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); g.strokeStyle = '#6f747a'; g.lineWidth = 10; g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, 22); g.stroke(); g.fillStyle = '#25282c'; g.beginPath(); g.moveTo(88, 45); g.lineTo(130, 73); g.lineTo(88, 101); g.fill(); g.fillRect(140, 45, 11, 56); g.fillRect(160, 45, 11, 56); });
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(14 * S, 8 * S), new THREE.MeshStandardMaterial({ map: playTex, roughness: 0.3 })); p.position.set(px(236), py(233.5), PF + 0.0028); unit.add(p);
+}
+// knob
+{
+  const k = new THREE.Group(); k.position.set(px(354), py(165), PF); k.rotation.x = Math.PI / 2; unit.add(k);
+  add(new THREE.CylinderGeometry(0.0175, 0.0175, 0.004, 48), new THREE.MeshStandardMaterial({ color: 0x3b3f44, roughness: 0.5 }), 0, 0.002, 0, k);
+  add(new THREE.CylinderGeometry(0.0158, 0.0162, 0.036, 64), M.hub, 0, 0.022, 0, k);
+  add(new THREE.CylinderGeometry(0.0145, 0.0158, 0.004, 64), M.hub, 0, 0.041, 0, k);
+}
+
+// ---------- live display ----------
+const LCD = { x: 168, y: 163, w: 66 * S, h: 40 * S };
+const lcdCanvas = document.createElement('canvas'); lcdCanvas.width = 792; lcdCanvas.height = 480;
+const lcdTex = new THREE.CanvasTexture(lcdCanvas); lcdTex.colorSpace = THREE.SRGBColorSpace; lcdTex.anisotropy = 8;
+{
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(LCD.w, LCD.h), new THREE.MeshBasicMaterial({ map: lcdTex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+  m.position.set(px(LCD.x), py(LCD.y), PF + 0.0009); unit.add(m);
+}
+const readout = { vac: 234, vacShown: 234, flow: 70, flowShown: 70, blink: 0 };
+function drawLCD(on) {
+  const g = lcdCanvas.getContext('2d'), W = lcdCanvas.width, H = lcdCanvas.height;
+  const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, '#7cc2ee'); grd.addColorStop(1, '#67b1e3');
+  g.fillStyle = '#56697a'; g.fillRect(0, 0, W, H); g.fillStyle = grd; g.fillRect(9, 9, W - 18, H - 18);
+  g.strokeStyle = '#3f6f93'; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(0, H * 0.23); g.lineTo(W, H * 0.23); g.moveTo(0, H * 0.70); g.lineTo(W, H * 0.70); g.moveTo(W * 0.62, H * 0.23); g.lineTo(W * 0.62, H * 0.70); g.stroke();
+  g.fillStyle = '#121416'; g.fillRect(W * 0.03, H * 0.04, W * 0.31, H * 0.16);
+  g.fillStyle = '#0d0f11'; g.textBaseline = 'alphabetic'; g.textAlign = 'right';
+  g.font = '500 196px Arial, Helvetica, sans-serif';
+  g.fillText(on ? String(Math.round(readout.vacShown)) : '0', W * 0.595, H * 0.635);
+  g.fillText(on ? String(Math.round(readout.flowShown)) : '0', W * 0.975, H * 0.635);
+  g.font = '500 30px Arial, Helvetica, sans-serif'; g.fillStyle = '#23435c';
+  g.fillText('mmHg', W * 0.57, H * 0.685); g.fillText('lpm', W * 0.95, H * 0.685);
+  // pump icon (bottom row), blinks while running
+  if (!on || readout.blink % 2 === 0) {
+    g.save(); g.translate(W * 0.15, H * 0.85); g.fillStyle = '#121416';
+    g.beginPath(); g.moveTo(-28, -22); g.lineTo(28, 22); g.lineTo(28, -22); g.lineTo(-28, 22); g.closePath(); g.fill();
+    g.fillRect(-30, 26, 60, 7); g.restore();
+  }
+  lcdTex.needsUpdate = true;
+}
+
+// ---------- column ----------
+add(rbox(COL.w, HEAD.y0 - COL.y0 + 0.01, COL.d, 0.004), M.aluPlain, 0, (COL.y0 + HEAD.y0) / 2, COL.z);
+
+// ---------- base ----------
+{
+  const W = 0.42, D = 0.45, rr = 0.032, s = new THREE.Shape();
+  s.moveTo(-W / 2 + rr, -D / 2);
+  s.quadraticCurveTo(0, -D / 2 + 0.09, W / 2 - rr, -D / 2); s.quadraticCurveTo(W / 2, -D / 2, W / 2, -D / 2 + rr);
+  s.quadraticCurveTo(W / 2 - 0.08, 0, W / 2, D / 2 - rr); s.quadraticCurveTo(W / 2, D / 2, W / 2 - rr, D / 2);
+  s.quadraticCurveTo(0, D / 2 - 0.09, -W / 2 + rr, D / 2); s.quadraticCurveTo(-W / 2, D / 2, -W / 2, D / 2 - rr);
+  s.quadraticCurveTo(-W / 2 + 0.08, 0, -W / 2, -D / 2 + rr); s.quadraticCurveTo(-W / 2, -D / 2, -W / 2 + rr, -D / 2);
+  for (const x of [-0.115, 0.115]) { const h = new THREE.Path(); h.absellipse(x, 0, 0.014, 0.05, 0, Math.PI * 2, true); s.holes.push(h); }
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.01, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 3, curveSegments: 24 });
+  const b = add(geo, M.base, 0, 0.143, COL.z); b.rotation.x = -Math.PI / 2;
+}
+function caster(x, z, brake) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); unit.add(g);
+  add(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 20), M.base, 0, 0.13, 0, g);
+  add(rbox(0.046, 0.024, 0.07, 0.008), M.base, 0, 0.11, -0.012, g);
+  for (const sx of [-1, 1]) add(rbox(0.008, 0.06, 0.058, 0.004), M.base, sx * 0.02, 0.07, -0.004, g);
+  const w = new THREE.Group(); w.position.set(0, 0.04, 0.006); w.rotation.z = Math.PI / 2; g.add(w);
+  add(new THREE.CylinderGeometry(0.04, 0.04, 0.028, 40), M.tyre, 0, 0, 0, w);
+  add(new THREE.TorusGeometry(0.034, 0.006, 12, 40), M.tyre, 0, 0.012, 0, w).rotation.x = Math.PI / 2;
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.031, 40), M.hub, 0, 0, 0, w);
+  add(new THREE.CylinderGeometry(0.008, 0.008, 0.034, 16), M.aluPlain, 0, 0, 0, w);
+  if (brake) { const p = add(rbox(0.03, 0.008, 0.03, 0.003), M.lid, 0, 0.095, 0.045, g); p.rotation.x = -0.35; }
+}
+for (const sx of [-1, 1]) { caster(sx * 0.18, COL.z + 0.19, true); caster(sx * 0.18, COL.z - 0.19, false); }
+
+// ---------- collection jars ----------
+function jarPrint(isRight) {
+  // canvas spans half the jar: from front (u=0) around the outer side to the back (u=1) for the right jar,
+  // and from back (u=0) around the outer side to front (u=1) for the left jar.
+  return canvasTex(1024, 1024, (g, W, H) => {
+    const yOf = (ml) => H - (0.016 + ml / 500 * 0.0443) / JAR.h * H;   // height of a graduation on the jar
+    // D&D logo, vertical, reading bottom to top
+    g.save();
+    const lx = isRight ? W * 0.2 : W * 0.8, ly = yOf(1250);
+    g.translate(lx, ly); g.rotate(-Math.PI / 2);
+    g.fillStyle = isRight ? 'rgba(200,70,130,0.95)' : 'rgba(150,155,160,0.55)';
+    g.font = '300 230px "Helvetica Neue", Inter, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('D&D', 0, 0); g.restore();
+    // graduations
+    const tx = isRight ? W * 0.52 : W * 0.48, dir = isRight ? 1 : -1;
+    g.strokeStyle = 'rgba(25,27,30,0.92)'; g.fillStyle = 'rgba(25,27,30,0.92)'; g.lineCap = 'round';
+    for (let ml = 300; ml <= 2100; ml += 100) {
+      const y = yOf(ml), major = ml % 500 === 0;
+      g.lineWidth = major ? 7 : 6;
+      g.beginPath(); g.moveTo(tx, y); g.lineTo(tx + dir * (major ? 120 : 62), y); g.stroke();
+      if (major) {
+        g.font = '600 38px Arial, Helvetica, sans-serif'; g.textAlign = isRight ? 'right' : 'left'; g.textBaseline = 'middle';
+        g.fillText(ml.toLocaleString('en-US'), tx - dir * 14, y);
+        if (ml === 500) g.fillText('ml', tx - dir * 30, y + 44);
+      }
+    }
+    g.lineWidth = 5; g.beginPath(); g.moveTo(tx + dir * 62, yOf(300)); g.lineTo(tx + dir * 62, yOf(2100)); g.stroke();
+  });
+}
+const lidRibs = canvasTex(1024, 64, (g, W, H) => { g.fillStyle = '#d3d6d9'; g.fillRect(0, 0, W, H); g.fillStyle = '#b5b9bd'; for (let x = 0; x < W; x += 16) g.fillRect(x, 0, 4, H); });
+lidRibs.wrapS = THREE.RepeatWrapping; lidRibs.repeat.set(3, 1);
+const lidSideMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: lidRibs, roughness: 0.5 });
+const jars = [];
+for (const side of [-1, 1]) {
+  const j = new THREE.Group(); j.position.set(side * JAR.x, JAR.y0, JAR.z); unit.add(j);
+  // glass body with rounded bottom
+  const prof = [];
+  for (let i = 0; i <= 8; i++) { const a = (i / 8) * Math.PI / 2; prof.push(new THREE.Vector2((JAR.rb - 0.008) + Math.sin(a) * 0.008, 0.008 - Math.cos(a) * 0.008)); }
+  prof.push(new THREE.Vector2(JAR.r, JAR.h));
+  prof.unshift(new THREE.Vector2(0, 0));
+  const shell = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), M.glass); shell.renderOrder = 3; j.add(shell);
+  // print (logo + graduations) on the outer half
+  const pt = jarPrint(side > 0);
+  const pg = new THREE.Mesh(new THREE.CylinderGeometry(JAR.r + 0.0007, JAR.rb + 0.0007, JAR.h, 48, 1, true, side > 0 ? 0 : Math.PI, Math.PI),
+    new THREE.MeshBasicMaterial({ map: pt, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  pg.position.y = JAR.h / 2; pg.renderOrder = 4; j.add(pg);
+  // lid: ribbed rim, flat top with cross ribs, ports
+  const lidY = JAR.h;
+  add(new THREE.CylinderGeometry(JAR.lidR, JAR.lidR, JAR.lidH * 0.75, 64, 1, true), lidSideMat, 0, lidY + JAR.lidH * 0.375, 0, j);
+  add(new THREE.CylinderGeometry(JAR.lidR - 0.003, JAR.lidR, JAR.lidH * 0.25, 64), M.lid, 0, lidY + JAR.lidH * 0.875, 0, j);
+  add(new THREE.CylinderGeometry(JAR.lidR - 0.001, JAR.lidR - 0.001, 0.002, 64), M.lid, 0, lidY + 0.001, 0, j);
+  const topY = lidY + JAR.lidH;
+  for (const rot of [0.35, 0.35 + Math.PI / 2]) { const rib = add(rbox(0.1, 0.004, 0.006, 0.002), M.lid, 0, topY + 0.002, 0, j); rib.rotation.y = rot; }
+  add(new THREE.CylinderGeometry(0.014, 0.016, 0.008, 24), M.lid, 0.004 * side, topY + 0.004, 0.012, j);
+  // tube port (taller) + capped ports
+  const port = (x, z, h, capped) => {
+    add(new THREE.CylinderGeometry(0.0065, 0.0075, h, 20), M.greyPart, x, topY + 0.004 + h / 2, z, j);
+    add(new THREE.CylinderGeometry(0.0078, 0.0078, 0.004, 20), M.greyPart, x, topY + 0.004 + h * 0.45, z, j);
+    if (capped) add(new THREE.CylinderGeometry(0.0062, 0.0066, 0.006, 20), M.greyPart, x, topY + 0.007 + h, z, j);
+  };
+  port(0.004 * side, 0.014, 0.03, false);
+  port(0.026 * side, 0.004, 0.02, true);
+  if (side < 0) port(-0.018 * side, 0.02, 0.02, true);
+  // float-valve blocks under the lid (inner side, towards the column)
+  for (const dx of [0.006, 0.026]) add(rbox(0.017, 0.022, 0.016, 0.003), M.greyPart, -side * dx, lidY - 0.013, 0.03, j);
+  // black holder clip between jar and column
+  const gap = JAR.x - JAR.r - COL.w / 2;
+  add(rbox(gap + 0.006, 0.05, 0.05, 0.005), M.clip, -side * (JAR.r + gap / 2 - 0.002), lidY - 0.035, 0, j);
+  // liquid, surface, stream, bubbles
+  const liq = new THREE.Mesh(new THREE.CylinderGeometry(JAR.rb - 0.003, JAR.rb - 0.003, 1, 48), M.liquid); liq.renderOrder = 1; j.add(liq);
+  const surf = new THREE.Mesh(new THREE.CircleGeometry(JAR.rb - 0.003, 48), M.surface); surf.renderOrder = 2; j.add(surf);
+  const streamTex = canvasTex(32, 256, (g, W, H) => { for (let y = 0; y < H; y += 32) { const gr = g.createLinearGradient(0, y, 0, y + 32); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, y, W, 32); } });
+  streamTex.wrapT = THREE.RepeatWrapping; streamTex.repeat.set(1, 3);
+  const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0022, 1, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0x9ad6f0, map: streamTex, transparent: true, opacity: 0.85, depthWrite: false }));
+  stream.position.x = 0.004 * side; stream.position.z = 0.014; stream.renderOrder = 2; j.add(stream);
+  const bMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.55, depthWrite: false });
+  const bubbles = [];
+  for (let i = 0; i < 14; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.0022 + Math.random() * 0.002, 10, 8), bMat); b.renderOrder = 2; j.add(b); bubbles.push({ m: b, a: Math.random() * 6.28, r: Math.random() * 0.044, y: Math.random(), v: 0.04 + Math.random() * 0.05 }); }
+  jars.push({ side, group: j, liq, surf, stream, streamTex, bubbles, ml: side < 0 ? 700 : 450, rate: side < 0 ? 62 : 48 });
+}
+
+// ---------- tubes (head underside -> jar lid ports) ----------
+const flowTex = canvasTex(256, 16, (g, W, H) => { for (let x = 0; x < W; x += 64) { const gr = g.createLinearGradient(x, 0, x + 40, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(x, 0, 40, H); } });
+flowTex.wrapS = THREE.RepeatWrapping; flowTex.repeat.set(7, 1);
+const flowMat = new THREE.MeshBasicMaterial({ color: 0x6cc0e4, map: flowTex, transparent: true, opacity: 0.95, depthWrite: false });
+jars.forEach((jr, i) => {
+  const t = TUBE_TOP[jr.side < 0 ? 0 : 1];
+  const jx = jr.group.position.x + 0.004 * jr.side, jz = JAR.z + 0.014;
+  const portTop = JAR.y0 + JAR.h + JAR.lidH + 0.004 + 0.03;
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(t.x, HEAD.y0 - 0.012, t.z), new THREE.Vector3(t.x, HEAD.y0 - 0.06, t.z + 0.005),
+    new THREE.Vector3((t.x + jx) / 2, (HEAD.y0 + portTop) / 2, (t.z + jz) / 2 + 0.01),
+    new THREE.Vector3(jx, portTop + 0.06, jz), new THREE.Vector3(jx, portTop + 0.008, jz)
+  ]);
+  const outer = add(new THREE.TubeGeometry(curve, 90, 0.0075, 16), M.tube, 0, 0, 0); outer.renderOrder = 5; outer.castShadow = false;
+  add(new THREE.CylinderGeometry(0.0082, 0.0082, 0.01, 20), M.greyPart, jx, portTop + 0.004, jz);
+  const inner = new THREE.Mesh(new THREE.TubeGeometry(curve, 90, 0.0045, 12), flowMat); inner.renderOrder = 4; unit.add(inner);
+  jr.flow = inner;
+});
+
+// ---------- ground ----------
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.ShadowMaterial({ opacity: 0.2 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+// ---------- simulation ----------
+let pumping = true, phase = 'fill', hold = 0;
+const MAX_ML = 1950, MIN_ML = 150;
+const mlToH = (ml) => Math.max(0.002, 0.016 + ml / 500 * 0.0443 - 0.012);
+let lcdTimer = 0, slowTimer = 0;
+function simulate(dt, t) {
+  const filling = pumping && phase === 'fill';
+  if (filling) { for (const j of jars) j.ml = Math.min(MAX_ML, j.ml + j.rate * dt); if (jars.some(j => j.ml >= MAX_ML)) { phase = 'full'; hold = 2.5; } }
+  else if (phase === 'full') { hold -= dt; if (hold <= 0) phase = 'drain'; }
+  else if (phase === 'drain') { let done = true; for (const j of jars) { j.ml = Math.max(MIN_ML, j.ml - dt * 600); if (j.ml > MIN_ML) done = false; } if (done) phase = 'fill'; }
+  for (const j of jars) {
+    const h = mlToH(j.ml);
+    j.liq.scale.y = h; j.liq.position.y = 0.002 + h / 2;
+    j.surf.position.y = 0.002 + h + 0.0004 + (filling ? Math.sin(t * 9 + j.side) * 0.0012 : 0);
+    j.surf.rotation.set(-Math.PI / 2 + (filling ? Math.sin(t * 7) * 0.02 : 0), 0, 0);
+    const top = JAR.h, len = Math.max(0.001, top - (0.002 + h));
+    j.stream.visible = filling; j.stream.scale.y = len; j.stream.position.y = top - len / 2;
+    j.streamTex.offset.y += dt * 2.5; j.flow.visible = filling;
+    for (const b of j.bubbles) {
+      b.y += b.v * dt / Math.max(0.25, h / JAR.h); if (b.y > 1) { b.y = 0; b.a = Math.random() * 6.28; b.r = Math.random() * 0.044; }
+      b.m.visible = filling && h > 0.02;
+      b.m.position.set(Math.cos(b.a + t * 0.5) * b.r, 0.006 + b.y * (h - 0.008), Math.sin(b.a + t * 0.5) * b.r);
+    }
+  }
+  flowTex.offset.x -= dt * 1.6;
+  const tv = pumping ? (phase === 'drain' ? 190 : 234) : 0, tf = pumping ? (phase === 'fill' ? 70 : 40) : 0;
+  readout.vac += (tv - readout.vac) * Math.min(1, dt * 1.5); readout.flow += (tf - readout.flow) * Math.min(1, dt * 1.2);
+  lcdTimer += dt; slowTimer += dt;
+  if (lcdTimer > 0.4) { lcdTimer = 0; readout.blink++; readout.vacShown = readout.vac + (pumping ? (Math.random() - 0.5) * 6 : 0); drawLCD(pumping); }
+  if (slowTimer > 1.3) { slowTimer = 0; readout.flowShown = readout.flow + (pumping ? (Math.random() - 0.5) * 4 : 0); }
+}
+drawLCD(true);
+
+// ---------- controls & UI ----------
+let anim = null;
+function setAuto(on) { controls.autoRotate = on; }
+const pumpBtn = document.getElementById('vt-pump');
+pumpBtn.addEventListener('click', () => { pumping = !pumping; pumpBtn.setAttribute('aria-pressed', pumping); pumpBtn.textContent = pumping ? 'Suction on' : 'Suction off'; });
+controls.addEventListener('start', () => {
+  anim = null;
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+});
+const VIEWS = { front: [0, 0.06], angle: [-0.6, 0.1], side: [Math.PI / 2, 0.06], back: [Math.PI, 0.06] };
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+  setAuto(false);
+  document.querySelectorAll('[data-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn === b ? 'true' : 'false'));
+  const [az, el] = VIEWS[b.dataset.view];
+  anim = { from: camera.position.clone(), to: viewPosition(az, el), t: 0 };
+}));
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.fov = 28; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(host); resize();
+const clock = new THREE.Clock(); let time = 0;
+const sph = new THREE.Spherical(), sphTo = new THREE.Spherical();
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.1); time += dt;
+  simulate(dt, time);
+  if (anim) {
+    anim.t = Math.min(1, anim.t + 0.035); const e = 1 - Math.pow(1 - anim.t, 3);
+    sph.setFromVector3(anim.from.clone().sub(TARGET)); sphTo.setFromVector3(anim.to.clone().sub(TARGET));
+    let d = sphTo.theta - sph.theta; d = Math.atan2(Math.sin(d), Math.cos(d));
+    sph.theta += d * e; sph.phi += (sphTo.phi - sph.phi) * e; sph.radius += (sphTo.radius - sph.radius) * e;
+    camera.position.setFromSpherical(sph).add(TARGET); if (anim.t >= 1) anim = null;
+  }
+  controls.update(); renderer.render(scene, camera); requestAnimationFrame(tick);
+}
+document.getElementById('vt-loading').remove();
+tick();
+window.__vt = { camera, controls, setAuto, sim: (s) => { for (let i = 0; i < s * 30; i++) simulate(1 / 30, (time += 1 / 30)); } };
+</script>
+</body>
+</html>
