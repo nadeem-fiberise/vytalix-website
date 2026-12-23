@@ -33,7 +33,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Vytalix Medical",
     description:
-      "Turbine ICU ventilators and precision surgical suction, engineered in Noida for adult, paediatric, and neonatal care.",
+      "Precision Medical Device Manufacturer of ICU & Surgical Instruments",
     url: "https://vytalix.in",
     siteName: "Vytalix Medical",
     locale: "en_IN",
